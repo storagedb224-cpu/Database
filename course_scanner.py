@@ -3,6 +3,7 @@ import json
 import re
 import threading
 import time
+import uuid
 from datetime import datetime, timezone, timedelta
 from urllib.parse import quote
 import requests
@@ -14,13 +15,7 @@ from course_vault_db import course_vault_db
 
 IST = timezone(timedelta(hours=5, minutes=30))
 APPX_AES_KEY = b"638udh3829162018"
-
-RWA_HEADERS = {
-    "Client-Service": "Appx",
-    "Auth-Key": "appxapi",
-    "source": "website",
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36"
-}
+FALLBACK_DEVICE_ID = str(uuid.uuid5(uuid.NAMESPACE_DNS, "rwa-course-vault-scanner"))
 
 
 def _now_ist():
@@ -34,12 +29,14 @@ def _now_ist_str():
 def clean_jwt_token(raw_token):
     t = str(raw_token or "").strip().strip('"').strip("'")
     t = re.sub(r"^(Authorization:\s*|Bearer\s+)", "", t, flags=re.IGNORECASE).strip()
+    t = re.sub(r"\s+", "", t)
     return t
 
 
 def _decode_jwt_payload(jwt_str):
     try:
-        parts = jwt_str.split(".")
+        tok = clean_jwt_token(jwt_str)
+        parts = tok.split(".")
         if len(parts) < 2:
             return {}
         b64 = parts[1].replace("-", "+").replace("_", "/")
@@ -49,20 +46,87 @@ def _decode_jwt_payload(jwt_str):
         return {}
 
 
+def is_new_server_jwt(jwt_str):
+    payload = _decode_jwt_payload(jwt_str)
+    if not isinstance(payload, dict) or not payload:
+        return False
+    return bool(payload.get("sub") or payload.get("did") or payload.get("sid"))
+
+
+def is_jwt_expired(jwt_str, grace_seconds=30):
+    payload = _decode_jwt_payload(jwt_str)
+    if not isinstance(payload, dict) or not payload.get("exp"):
+        return False
+    try:
+        return (time.time() + grace_seconds) >= float(payload["exp"])
+    except Exception:
+        return False
+
+
+def get_jwt_expiry_info(jwt_str):
+    payload = _decode_jwt_payload(jwt_str)
+    if not isinstance(payload, dict) or not payload.get("exp"):
+        return {"expired": False, "expires_ist": "No Expiry", "remaining_text": "Active"}
+    try:
+        exp_ts = int(float(payload["exp"]))
+        now_ts = int(time.time())
+        exp_ist = datetime.fromtimestamp(exp_ts, IST).strftime("%d-%m-%Y %I:%M %p IST")
+        if now_ts >= exp_ts:
+            return {"expired": True, "expires_ist": exp_ist, "remaining_text": "Expired"}
+        rem = exp_ts - now_ts
+        days, rem = divmod(rem, 86400)
+        hrs, rem = divmod(rem, 3600)
+        mins = rem // 60
+        rem_txt = f"{days}d {hrs}h" if days > 0 else f"{hrs}h {mins}m"
+        return {"expired": False, "expires_ist": exp_ist, "remaining_text": rem_txt}
+    except Exception:
+        return {"expired": False, "expires_ist": "--", "remaining_text": "Active"}
+
+
 def extract_uid_from_jwt(jwt_str):
     tok = clean_jwt_token(jwt_str)
     payload = _decode_jwt_payload(tok)
     if not isinstance(payload, dict):
         return ""
-    for k in ("id", "userid", "user_id"):
+    for k in ("sub", "id", "userid", "user_id"):
         if payload.get(k):
             return str(payload[k]).strip()
     if payload.get("session"):
         nested = _decode_jwt_payload(str(payload["session"]))
-        for k in ("id", "userid", "user_id"):
+        for k in ("sub", "id", "userid", "user_id"):
             if nested.get(k):
                 return str(nested[k]).strip()
     return ""
+
+
+def extract_did_from_jwt(jwt_str):
+    payload = _decode_jwt_payload(jwt_str)
+    if isinstance(payload, dict) and payload.get("did"):
+        return str(payload["did"]).strip()
+    return FALLBACK_DEVICE_ID
+
+
+def build_v1_headers(token="", extra_headers=None, cookie_str=""):
+    tok = clean_jwt_token(token)
+    did = extract_did_from_jwt(tok) if tok else FALLBACK_DEVICE_ID
+    headers = {
+        "Accept": "application/json",
+        "x-device-id": did,
+        "x-device-hw-id": did,
+        "x-platform": "web",
+        "x-os-version": "Android 13",
+        "x-device-model": "Chrome 126",
+        "x-app-version": "0.1.0",
+        "x-app-build": "web",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+    }
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    if cookie_str:
+        headers["x-rwa-cookie"] = cookie_str
+    if isinstance(extra_headers, dict):
+        headers.update(extra_headers)
+    return headers
 
 
 def decrypt_appx_str(enc_str):
@@ -110,42 +174,67 @@ def resolve_pdf_url(enc_pdf, signed_pdf=""):
     return dec or ""
 
 
-def pick_best_video_url(item):
-    """Always prioritizes highest True HD source: 1080p -> 720p -> 480p -> 360p."""
+def pick_best_video_url(item, preferred_quality="best"):
+    """Handles New RWA v1 `video.url` + multi-quality preference (best/1080p/720p/480p/360p)."""
+    if not isinstance(item, dict):
+        return ""
+
+    pref = str(preferred_quality or "best").lower().strip()
     candidates = []
-    for key in ("encrypted_links", "livestream_links", "download_links"):
+
+    def _score_url(u, qual_hint=""):
+        qual = str(qual_hint or "").lower()
+        u_low = u.lower()
+        score = 10
+        if "1080" in qual or "1080p" in u_low or "fhd" in qual:
+            score = 90
+        elif "720" in qual or "720p" in u_low or "hd" in qual:
+            score = 70
+        elif "480" in qual or "480p" in u_low:
+            score = 45
+        elif "360" in qual or "360p" in u_low:
+            score = 25
+        elif "240" in qual or "240p" in u_low:
+            score = 12
+
+        if pref != "best" and (pref in qual or pref in u_low):
+            score += 200
+
+        if "master.m3u8" in u_low or "playlist.m3u8" in u_low:
+            score += 15
+        elif ".m3u8" in u_low:
+            score += 10
+        elif ".mp4" in u_low:
+            score += 8
+        return score
+
+    # 1. New RWA Server v1 primary format: { "video": { "url": "https://..." } }
+    v_obj = item.get("video")
+    if isinstance(v_obj, dict) and v_obj.get("url"):
+        u = decrypt_appx_str(str(v_obj.get("url")))
+        if u.startswith("http") and "playlist_eof.m3u8" not in u:
+            candidates.append((_score_url(u, v_obj.get("quality", "")), u))
+    elif isinstance(v_obj, str) and v_obj.strip():
+        u = decrypt_appx_str(v_obj)
+        if u.startswith("http") and "playlist_eof.m3u8" not in u:
+            candidates.append((_score_url(u), u))
+
+    # 2. Fallback for quality arrays / encrypted_links
+    for key in ("videos", "qualities", "encrypted_links", "livestream_links", "download_links"):
         arr = item.get(key) or []
         if isinstance(arr, list):
             for entry in arr:
                 if not isinstance(entry, dict):
                     continue
-                u = decrypt_appx_str(str(entry.get("path") or ""))
+                u = decrypt_appx_str(str(entry.get("url") or entry.get("path") or ""))
                 if u.startswith("http") and "playlist_eof.m3u8" not in u:
-                    qual = str(entry.get("quality") or "").lower()
-                    u_low = u.lower()
-                    score = 10
-                    if "1080" in qual or "1080p" in u_low or "fhd" in qual:
-                        score = 90
-                    elif "720" in qual or "720p" in u_low or "hd" in qual:
-                        score = 70
-                    elif "480" in qual or "480p" in u_low:
-                        score = 45
-                    elif "360" in qual or "360p" in u_low:
-                        score = 25
-                    elif "240" in qual or "240p" in u_low:
-                        score = 12
-                    if "master.m3u8" in u_low:
-                        score += 15
-                    elif ".m3u8" in u_low:
-                        score += 10
-                    elif ".mp4" in u_low:
-                        score += 8
-                    candidates.append((score, u))
+                    qual = str(entry.get("quality") or entry.get("label") or "")
+                    candidates.append((_score_url(u, qual), u))
 
-    dec_file = decrypt_appx_str(str(item.get("file_link") or ""))
+    dec_file = decrypt_appx_str(str(item.get("file_link") or item.get("url") or ""))
     if dec_file:
         if dec_file.startswith("http") and "playlist_eof.m3u8" not in dec_file:
-            candidates.append((30, dec_file))
+            candidates.append((_score_url(dec_file), dec_file))
         elif not dec_file.startswith("http") and 10 <= len(dec_file) <= 15:
             candidates.append((10, dec_file))
 
@@ -155,6 +244,19 @@ def pick_best_video_url(item):
     return candidates[0][1]
 
 
+def _extract_date_yyyy_mm_dd(raw_dt):
+    s = str(raw_dt or "").strip()
+    if not s:
+        return ""
+    m_iso = re.search(r"(\d{4})-(\d{2})-(\d{2})", s)
+    if m_iso:
+        return f"{m_iso.group(1)}-{m_iso.group(2)}-{m_iso.group(3)}"
+    m_dmy = re.search(r"(\d{2})[-/](\d{2})[-/](\d{4})", s)
+    if m_dmy:
+        return f"{m_dmy.group(3)}-{m_dmy.group(2)}-{m_dmy.group(1)}"
+    return ""
+
+
 class CourseMetadataScanner:
     def __init__(self):
         self._lock = threading.RLock()
@@ -162,6 +264,10 @@ class CourseMetadataScanner:
         self._stop_flag = False
         self.alert_callback = None
         self.state = self._make_idle_state()
+        self._cloud_tokens_cache = []
+        self._cloud_tokens_at = 0
+        self._pending_otps = {}
+        self._alerted_expired_uids = set()
 
     def _make_idle_state(self):
         return {
@@ -171,7 +277,7 @@ class CourseMetadataScanner:
             "scan_target": "both",
             "started_at": "",
             "finished_at": "",
-            "current_phase": "Token verify karke course select karein",
+            "current_phase": "Saved Token select karein ya naya Token/Login verify karein",
             "current_course": "",
             "current_subject": "",
             "courses_total": 0,
@@ -183,6 +289,8 @@ class CourseMetadataScanner:
             "requeued_missing": 0,
             "db_audit_requeued": 0,
             "existing_skipped": 0,
+            "video_skipped_count": 0,
+            "date_filtered_skipped": 0,
             "errors": 0,
             "progress_percent": 0,
             "logs": []
@@ -193,7 +301,7 @@ class CourseMetadataScanner:
         with self._lock:
             self.state["logs"].insert(0, line)
             self.state["logs"] = self.state["logs"][:70]
-        print(f"🎓 [CourseScanner] {msg}")
+        print(f"🎓 [CourseScanner v1] {msg}")
 
     def _notify(self, text):
         if callable(self.alert_callback):
@@ -202,74 +310,465 @@ class CourseMetadataScanner:
             except Exception:
                 pass
 
+    def _alert_token_expired_once(self, uid, label=""):
+        today_tag = f"{_now_ist().strftime('%Y-%m-%d')}:{uid}"
+        if today_tag in self._alerted_expired_uids:
+            return
+        ns = course_vault_db.get_all_settings().get("nightly_scan", {})
+        if not ns.get("notify_token_expiry", True):
+            return
+        self._alerted_expired_uids.add(today_tag)
+        self._notify(
+            f"⚠️ <b>RWA v1 Scanner Token Expired!</b>\n"
+            f"👤 Account : <b>{label or 'User'}</b> (UID: <code>{uid}</code>)\n"
+            f"📌 Admin Panel → <b>Token &amp; Scan</b> mein jaakar Password/OTP se fresh login karein."
+        )
+
     def get_status(self):
         with self._lock:
             return dict(self.state)
 
-    def _fetch_rwa(self, endpoint, token, uid):
-        tok = clean_jwt_token(token)
-        url = f"{config.RWA_API_BASE}{endpoint}"
-        headers = {**RWA_HEADERS, "Authorization": tok, "User-ID": str(uid)}
+    def _fetch_rwa(self, endpoint, token="", uid=""):
+        """Fetches New RWA v1 API directly first, then auto-falls back to Cloudflare Worker /api?url=."""
+        url = endpoint if str(endpoint).startswith("http") else f"{config.RWA_API_BASE}{endpoint}"
+        headers = build_v1_headers(token)
         last_err = ""
+
         try:
             r = requests.get(url, headers=headers, timeout=15)
             if r.ok:
                 return r.json()
-            last_err = f"HTTP {r.status_code}"
+            last_err = f"Direct HTTP {r.status_code}"
+            if r.status_code == 401 and uid:
+                self._alert_token_expired_once(uid)
         except Exception as e:
             last_err = f"DirectErr: {str(e)[:50]}"
 
-        try:
-            base_enc = quote(config.RWA_API_BASE + "/", safe="")
-            cookie_str = f"base_url={base_enc}; Authorization={tok}; User-ID={uid}"
-            wurl = (
-                f"{config.WORKER_PROXY_URL}{quote(url, safe='')}"
-                f"&cookie={quote(cookie_str, safe='')}&token={quote(tok, safe='')}"
-                f"&uid={quote(str(uid), safe='')}&base_url={base_enc}"
-            )
-            r = requests.get(wurl, timeout=18)
-            if r.ok:
-                return r.json()
-            self._log(f"⚠️ Fetch failed {endpoint} ({last_err} | Proxy HTTP {r.status_code})")
-        except Exception as e:
-            self._log(f"⚠️ Fetch failed {endpoint} ({last_err} | ProxyErr: {str(e)[:50]})")
+        if config.WORKER_PROXY_URL:
+            try:
+                wurl = f"{config.WORKER_PROXY_URL}{quote(url, safe='')}"
+                r = requests.get(wurl, headers=headers, timeout=18)
+                if r.ok:
+                    return r.json()
+                if r.status_code == 401 and uid:
+                    self._alert_token_expired_once(uid)
+                self._log(f"⚠️ Fetch failed {endpoint} ({last_err} | Worker HTTP {r.status_code})")
+            except Exception as e:
+                self._log(f"⚠️ Fetch failed {endpoint} ({last_err} | WorkerErr: {str(e)[:50]})")
+        else:
+            self._log(f"⚠️ Fetch failed {endpoint} ({last_err})")
         return None
 
-    def _extract_courses_list(self, payload):
-        if not isinstance(payload, dict):
-            return []
-        for key in ("data", "courses", "batches"):
-            val = payload.get(key)
-            if isinstance(val, list):
-                return val
-            if isinstance(val, dict):
-                for sub_key in ("courses", "batches", "items", "data"):
-                    if isinstance(val.get(sub_key), list):
-                        return val[sub_key]
-        return []
+    def _post_rwa_auth(self, target_url, body_dict, cookie_map=None):
+        """Posts JSON to New RWA Auth endpoints via Cloudflare Worker proxy with cookie persistence."""
+        if cookie_map is None:
+            cookie_map = {"base_url": "https%3A%2F%2Frozgarapinew.teachx.in%2F"}
+        cookie_str = "; ".join(f"{k}={v}" for k, v in cookie_map.items() if k and v)
+        headers = build_v1_headers("", {"Content-Type": "application/json"}, cookie_str=cookie_str)
+        body_json = json.dumps(body_dict or {})
 
-    def fetch_fresh_links_for_lecture(self, course_id, lecture_id):
-        cid = str(course_id or "").strip()
-        lid = str(lecture_id or "").strip()
-        tokens = course_vault_db.get_scanner_tokens()
-        for tk in tokens:
-            tok = clean_jwt_token(tk.get("token"))
-            uid = str(tk.get("user_id") or "").strip() or extract_uid_from_jwt(tok)
-            if not tok or not uid:
+        def _merge_cookies(resp_headers):
+            sc = resp_headers.get("x-rwa-set-cookie") or resp_headers.get("Set-Cookie") or ""
+            for pair in str(sc).split(";"):
+                if "=" in pair:
+                    k, v = pair.split("=", 1)
+                    k, v = k.strip(), v.strip()
+                    if k and v and k.lower() not in ("path", "domain", "expires", "max-age", "samesite", "httponly", "secure"):
+                        cookie_map[k] = v
+
+        if config.WORKER_PROXY_URL:
+            try:
+                wurl = f"{config.WORKER_PROXY_URL}{quote(target_url, safe='')}"
+                r = requests.post(wurl, headers=headers, data=body_json, timeout=18)
+                _merge_cookies(r.headers)
+                try:
+                    data = r.json()
+                except Exception:
+                    data = {"raw": r.text[:200]}
+                return r.ok, r.status_code, data, cookie_map
+            except Exception:
+                pass
+
+        try:
+            r = requests.post(target_url, headers=headers, data=body_json, timeout=18)
+            _merge_cookies(r.headers)
+            try:
+                data = r.json()
+            except Exception:
+                data = {"raw": r.text[:200]}
+            return r.ok, r.status_code, data, cookie_map
+        except Exception as e:
+            return False, 0, {"message": str(e)[:120]}, cookie_map
+
+    # =========================================================
+    # DIRECT RWA v1 PASSWORD & OTP LOGIN FROM ADMIN PANEL
+    # =========================================================
+    def login_with_password(self, identifier, password, label=""):
+        ident = str(identifier or "").strip()
+        pwd = str(password or "").strip()
+        if not ident or not pwd:
+            return {"ok": False, "message": "Phone/Email aur Password dono dalein."}
+        if "@" not in ident:
+            ident = re.sub(r"^\+91", "", ident).replace(" ", "")
+
+        auth_base = getattr(config, "RWA_WEB_AUTH_BASE", "https://rojgarwithankit.co.in")
+        ok1, st1, d1, cmap = self._post_rwa_auth(
+            f"{auth_base}/api/app-session/start",
+            {"identifier": ident, "supports": ["old_password"]}
+        )
+        if ok1 and isinstance(d1, dict) and d1.get("next") == "otp":
+            return {"ok": False, "message": "Is account par Password set nahi hai — OTP Login tab use karein."}
+
+        ok2, st2, d2, _ = self._post_rwa_auth(
+            f"{auth_base}/api/app-session/password",
+            {"identifier": ident, "password": pwd},
+            cookie_map=cmap
+        )
+        access_tok = ""
+        if isinstance(d2, dict):
+            access_tok = clean_jwt_token(
+                d2.get("accessToken") or (d2.get("session") or {}).get("accessToken") or ""
+            )
+
+        if not ok2 or not access_tok:
+            err_msg = ""
+            if isinstance(d2, dict):
+                err_msg = (d2.get("error") or {}).get("message") or d2.get("message") or ""
+            return {"ok": False, "message": f"Login failed ({err_msg or f'HTTP {st2}'})."}
+
+        ver = self.verify_token_and_fetch_courses(access_tok)
+        if not ver.get("ok"):
+            return ver
+
+        final_label = str(label or "").strip() or ver.get("user_name") or f"User #{ver['user_id']}"
+        course_vault_db.upsert_scanner_token(ver["user_id"], access_tok, final_label)
+        return {
+            **ver,
+            "token": access_tok,
+            "user_name": final_label,
+            "message": f"✅ Password Login & Saved ({final_label})! {len(ver.get('courses', []))} course(s) mile."
+        }
+
+    def send_login_otp(self, phone):
+        ph = re.sub(r"^\+91", "", str(phone or "").strip()).replace(" ", "")
+        if len(ph) < 10:
+            return {"ok": False, "message": "Sahi 10-digit mobile number dalein."}
+
+        auth_base = getattr(config, "RWA_WEB_AUTH_BASE", "https://rojgarwithankit.co.in")
+        _, _, _, cmap = self._post_rwa_auth(
+            f"{auth_base}/api/app-session/start",
+            {"identifier": ph, "supports": ["old_password"]}
+        )
+        ok, st, data, cmap = self._post_rwa_auth(
+            f"{auth_base}/api/app-session/otp-send",
+            {"phone": ph, "purpose": "login"},
+            cookie_map=cmap
+        )
+        req_id = str((data or {}).get("otpRequestId") or "").strip() if isinstance(data, dict) else ""
+        if ok and req_id:
+            self._pending_otps[req_id] = {
+                "phone": ph,
+                "cookie_map": cmap,
+                "ts": time.time()
+            }
+            return {
+                "ok": True,
+                "otp_request_id": req_id,
+                "masked_phone": (data or {}).get("maskedPhone") or ph,
+                "message": f"✅ OTP bhej diya gaya hai ({(data or {}).get('maskedPhone') or ph})!"
+            }
+
+        err_msg = ""
+        if isinstance(data, dict):
+            err_msg = (data.get("error") or {}).get("message") or data.get("message") or ""
+        return {"ok": False, "message": f"OTP send failed ({err_msg or f'HTTP {st}'})."}
+
+    def verify_login_otp(self, otp_request_id, code, label=""):
+        req_id = str(otp_request_id or "").strip()
+        otp_code = str(code or "").strip()
+        sess = self._pending_otps.get(req_id)
+        if not sess:
+            return {"ok": False, "message": "OTP session expire ho gaya hai, dobara Send OTP karein."}
+        if not otp_code:
+            return {"ok": False, "message": "SMS mein aaya OTP enter karein."}
+
+        auth_base = getattr(config, "RWA_WEB_AUTH_BASE", "https://rojgarwithankit.co.in")
+        ok, st, data, _ = self._post_rwa_auth(
+            f"{auth_base}/api/app-session/otp-verify",
+            {"otpRequestId": req_id, "code": otp_code},
+            cookie_map=sess["cookie_map"]
+        )
+        access_tok = ""
+        if isinstance(data, dict):
+            access_tok = clean_jwt_token(
+                (data.get("session") or {}).get("accessToken") or data.get("accessToken") or ""
+            )
+
+        if not ok or not access_tok:
+            err_msg = ""
+            if isinstance(data, dict):
+                err_msg = (data.get("error") or {}).get("message") or data.get("message") or ""
+            return {"ok": False, "message": f"OTP verify failed ({err_msg or f'HTTP {st}'})."}
+
+        self._pending_otps.pop(req_id, None)
+        ver = self.verify_token_and_fetch_courses(access_tok)
+        if not ver.get("ok"):
+            return ver
+
+        final_label = str(label or "").strip() or ver.get("user_name") or f"User #{ver['user_id']}"
+        course_vault_db.upsert_scanner_token(ver["user_id"], access_tok, final_label)
+        return {
+            **ver,
+            "token": access_tok,
+            "user_name": final_label,
+            "message": f"✅ OTP Verified & Saved ({final_label})! {len(ver.get('courses', []))} course(s) mile."
+        }
+
+    # =========================================================
+    # SAVED TOKENS LIST, CLOUD SYNC & 1-CLICK COURSE LOADER
+    # =========================================================
+    def get_tokens_with_status(self):
+        raw_list = course_vault_db.get_scanner_tokens()
+        enriched = []
+        for t in raw_list:
+            tok = clean_jwt_token(t.get("token"))
+            uid = str(t.get("user_id") or "").strip() or extract_uid_from_jwt(tok)
+            is_v1 = is_new_server_jwt(tok)
+            exp_info = get_jwt_expiry_info(tok) if is_v1 else {
+                "expired": True,
+                "expires_ist": "Old TeachX Token",
+                "remaining_text": "Legacy"
+            }
+            preview = f"{tok[:22]}...{tok[-10:]}" if len(tok) > 36 else tok
+            enriched.append({
+                "user_id": uid,
+                "label": t.get("label") or f"User #{uid}",
+                "source": t.get("source", "db"),
+                "added_at": t.get("added_at", ""),
+                "token_preview": preview,
+                "is_v1": is_v1,
+                "expired": bool(exp_info["expired"]),
+                "expires_ist": exp_info["expires_ist"],
+                "remaining_text": exp_info["remaining_text"]
+            })
+        return enriched
+
+    def sync_tokens_from_cloud_db(self):
+        api_url = getattr(config, "BOT_TOKENS_API_URL", "").strip()
+        if not api_url:
+            return {"ok": False, "message": "BOT_TOKENS_API_URL configure nahi hai."}
+        try:
+            r = requests.get(api_url, timeout=12)
+            if not r.ok:
+                return {"ok": False, "message": f"Cloud Server HTTP {r.status_code}"}
+            j = r.json()
+            raw_arr = j if isinstance(j, list) else (j.get("tokens") or j.get("data") or [])
+            imported = 0
+            skipped_exp = 0
+            skipped_leg = 0
+            for idx, item in enumerate(raw_arr):
+                raw_tok = clean_jwt_token(
+                    item if isinstance(item, str) else (
+                        item.get("token") or item.get("jwt_token") or item.get("jwt") or item.get("accessToken") or ""
+                    )
+                )
+                if not raw_tok:
+                    continue
+                if not is_new_server_jwt(raw_tok):
+                    skipped_leg += 1
+                    continue
+                if is_jwt_expired(raw_tok):
+                    skipped_exp += 1
+                    continue
+                uid = ""
+                lbl = ""
+                if isinstance(item, dict):
+                    uid = str(item.get("user_id") or item.get("userId") or item.get("id") or "").strip()
+                    lbl = str(item.get("name") or item.get("label") or "").strip()
+                uid = uid or extract_uid_from_jwt(raw_tok)
+                if not uid:
+                    continue
+                course_vault_db.upsert_scanner_token(uid, raw_tok, lbl or f"Cloud Account #{uid}")
+                imported += 1
+
+            return {
+                "ok": True,
+                "imported": imported,
+                "skipped_expired": skipped_exp,
+                "skipped_legacy": skipped_leg,
+                "message": f"✅ {imported} active v1 token(s) import hue! ({skipped_exp} expired, {skipped_leg} old TeachX skipped)"
+            }
+        except Exception as e:
+            return {"ok": False, "message": f"Cloud Sync Error: {str(e)[:100]}"}
+
+    def load_courses_for_saved_token(self, user_id):
+        saved = course_vault_db.get_scanner_token_by_uid(user_id)
+        if not saved or not saved.get("token"):
+            return {"ok": False, "message": f"UID #{user_id} ka token database mein nahi mila."}
+        tok = clean_jwt_token(saved["token"])
+        res = self.verify_token_and_fetch_courses(tok, explicit_uid=str(user_id))
+        if not res.get("ok"):
+            self._alert_token_expired_once(str(user_id), saved.get("label", ""))
+            return res
+        res["token"] = tok
+        res["user_name"] = saved.get("label") or res.get("user_name")
+        return res
+
+    def _fetch_paginated_items(self, base_endpoint, token, uid="", max_pages=15):
+        items = []
+        cursor = None
+        for _ in range(max_pages):
+            sep = "&" if "?" in base_endpoint else "?"
+            ep = f"{base_endpoint}{sep}cursor={quote(str(cursor), safe='')}" if cursor else base_endpoint
+            res = self._fetch_rwa(ep, token, uid)
+            if not isinstance(res, dict) or not isinstance(res.get("items"), list):
+                break
+            items.extend(res["items"])
+            nxt = res.get("nextCursor")
+            if not nxt:
+                break
+            cursor = nxt
+        return items
+
+    def _get_cloud_fallback_tokens(self):
+        api_url = getattr(config, "BOT_TOKENS_API_URL", "").strip()
+        if not api_url:
+            return []
+        if self._cloud_tokens_cache and (time.time() - self._cloud_tokens_at) < 120:
+            return self._cloud_tokens_cache
+        try:
+            r = requests.get(api_url, timeout=10)
+            if not r.ok:
+                return self._cloud_tokens_cache
+            j = r.json()
+            raw_arr = j if isinstance(j, list) else (j.get("tokens") or j.get("data") or [])
+            out = []
+            seen = set()
+            for t in raw_arr:
+                raw_tok = clean_jwt_token(
+                    t if isinstance(t, str) else (
+                        t.get("token") or t.get("jwt_token") or t.get("jwt") or t.get("accessToken") or ""
+                    )
+                )
+                if not raw_tok or raw_tok in seen or not is_new_server_jwt(raw_tok) or is_jwt_expired(raw_tok):
+                    continue
+                seen.add(raw_tok)
+                out.append({
+                    "user_id": extract_uid_from_jwt(raw_tok),
+                    "token": raw_tok,
+                    "source": "cloud_db"
+                })
+            self._cloud_tokens_cache = out
+            self._cloud_tokens_at = time.time()
+            return out
+        except Exception:
+            return self._cloud_tokens_cache
+
+    def _fetch_courses_for_token(self, tok, uid):
+        """Fetches all purchased courses using New RWA v1 /me/purchases + /me/course-ids."""
+        purchases_json = self._fetch_rwa("/api/v1/app/me/purchases", tok, uid)
+        owned_ids_json = self._fetch_rwa("/api/v1/app/me/course-ids", tok, uid)
+
+        owned_ids = []
+        if isinstance(owned_ids_json, dict) and isinstance(owned_ids_json.get("ids"), list):
+            owned_ids = [str(x).strip() for x in owned_ids_json["ids"] if str(x).strip()]
+        owned_set = set(owned_ids)
+
+        items = []
+        if isinstance(purchases_json, dict) and isinstance(purchases_json.get("items"), list):
+            items = purchases_json["items"]
+
+        courses_map = {}
+        seen_ids = set()
+
+        for item in items:
+            if not isinstance(item, dict):
                 continue
-            ep = f"/get/fetchVideoDetailsById?course_id={cid}&video_id={lid}&ytflag=0&folder_wise_course=0&lc_app_api_url="
-            det = self._fetch_rwa(ep, tok, uid)
-            d_obj = (det.get("data") if isinstance(det, dict) else None) or {}
-            if isinstance(d_obj, dict) and d_obj:
-                vid = pick_best_video_url(d_obj)
-                p1 = resolve_pdf_url(d_obj.get("pdf_link") or d_obj.get("ypdf_link"), d_obj.get("ypdf_link2"))
-                p2 = resolve_pdf_url(d_obj.get("pdf_link2"), d_obj.get("ypdf_link2"))
-                if vid or p1 or p2:
-                    return {
-                        "source_video_url": vid,
-                        "source_pdf1_url": p1,
-                        "source_pdf2_url": p2
-                    }
+            p = item.get("product")
+            if not isinstance(p, dict) or p.get("type") != "course":
+                continue
+            cid = str(p.get("appId") or p.get("id") or "").strip()
+            if not cid:
+                continue
+            seen_ids.add(cid)
+            if p.get("id"):
+                seen_ids.add(str(p.get("id")).strip())
+
+            is_active = (not item.get("isExpired")) if not owned_set else (cid in owned_set or str(p.get("id") or "") in owned_set)
+            is_expired = bool(item.get("isExpired")) and not is_active
+
+            entry = {
+                "id": cid,
+                "course_id": cid,
+                "slug": str(p.get("slug") or ""),
+                "course_name": str(p.get("title") or f"Batch #{cid}").strip(),
+                "exam_logo": str(p.get("thumbnailUrl") or "").replace("\\/", "/").strip(),
+                "test_series_id": "",
+                "isExpired": is_expired
+            }
+            existing = courses_map.get(cid)
+            if not existing or (existing.get("isExpired") and not is_expired):
+                courses_map[cid] = entry
+
+        for oid in owned_ids:
+            if oid in seen_ids or oid in courses_map:
+                continue
+            c = self._fetch_rwa(f"/api/v1/digital-courses/paid-courses/{oid}", tok, uid)
+            if not isinstance(c, dict) or not c.get("id"):
+                c = self._fetch_rwa(f"/api/v1/digital-courses/paid-courses/owned/{oid}", tok, uid)
+            c = c if isinstance(c, dict) else {}
+            cid = str(c.get("id") or oid).strip()
+            courses_map[cid] = {
+                "id": cid,
+                "course_id": cid,
+                "slug": str(c.get("slug") or ""),
+                "course_name": str(c.get("title") or f"Batch #{cid}").strip(),
+                "exam_logo": str(c.get("thumbnailUrl") or "").replace("\\/", "/").strip(),
+                "test_series_id": "",
+                "isExpired": False
+            }
+
+        out = list(courses_map.values())
+        out.sort(key=lambda x: (1 if x.get("isExpired") else 0))
+        return out
+
+    def fetch_fresh_links_for_lecture(self, course_id, lecture_id, preferred_quality="best"):
+        """Fetches fresh video & PDF URLs from New RWA v1 /lessons/{lecture_id}/access."""
+        lid = str(lecture_id or "").strip()
+        if not lid:
+            return {"source_video_url": "", "source_pdf1_url": "", "source_pdf2_url": ""}
+
+        ep = f"/api/v1/digital-courses/paid-courses/lessons/{lid}/access"
+
+        candidates = []
+        seen = set()
+        for src_list in (course_vault_db.get_scanner_tokens(), self._get_cloud_fallback_tokens()):
+            for tk in src_list:
+                tok = clean_jwt_token(tk.get("token"))
+                if not tok or tok in seen or not is_new_server_jwt(tok):
+                    continue
+                seen.add(tok)
+                candidates.append((0 if not is_jwt_expired(tok) else 1, tok, str(tk.get("user_id") or "")))
+
+        candidates.sort(key=lambda x: x[0])
+
+        for _, tok, uid in candidates:
+            access_data = self._fetch_rwa(ep, tok, uid)
+            if not isinstance(access_data, dict):
+                continue
+
+            vid = pick_best_video_url(access_data, preferred_quality=preferred_quality)
+            pdfs = access_data.get("pdfs") if isinstance(access_data.get("pdfs"), list) else []
+            p1 = resolve_pdf_url(pdfs[0].get("url"), pdfs[0].get("url")) if len(pdfs) >= 1 and isinstance(pdfs[0], dict) else ""
+            p2 = resolve_pdf_url(pdfs[1].get("url"), pdfs[1].get("url")) if len(pdfs) >= 2 and isinstance(pdfs[1], dict) else ""
+
+            if vid or p1 or p2:
+                return {
+                    "source_video_url": vid,
+                    "source_pdf1_url": p1,
+                    "source_pdf2_url": p2
+                }
+
         return {"source_video_url": "", "source_pdf1_url": "", "source_pdf2_url": ""}
 
     def verify_token_and_fetch_courses(self, raw_token, explicit_uid=""):
@@ -277,62 +776,40 @@ class CourseMetadataScanner:
         if not tok or "." not in tok:
             return {"ok": False, "message": "Invalid JWT token format!"}
 
+        if not is_new_server_jwt(tok):
+            return {
+                "ok": False,
+                "message": "Yeh purane TeachX server ka token hai! Naye RWA v1 server ka Bearer Token paste karein."
+            }
+
+        if is_jwt_expired(tok):
+            return {
+                "ok": False,
+                "message": "Yeh RWA v1 token expire ho chuka hai! Fresh token paste karein."
+            }
+
         uid = str(explicit_uid or "").strip() or extract_uid_from_jwt(tok)
         if not uid:
-            return {"ok": False, "message": "Token se User-ID nahi nikla. Sahi JWT token paste karein."}
+            return {"ok": False, "message": "Token se User-ID (sub) nahi nikla. Sahi Bearer JWT paste karein."}
 
-        user_name = f"User #{uid}"
-        prof = self._fetch_rwa(f"/get/get_user_dt?userid={uid}", tok, uid)
-        token_verified = False
-        if isinstance(prof, dict) and str(prof.get("status")) == "200":
-            pdata = prof.get("data")
-            if isinstance(pdata, list) and pdata and isinstance(pdata[0], dict):
-                user_name = str(pdata[0].get("name") or user_name).strip()
-                token_verified = True
-            elif isinstance(pdata, dict) and pdata:
-                user_name = str(pdata.get("name") or user_name).strip()
-                token_verified = True
-
-        courses = []
-        seen = set()
-        last_msg = ""
-        for ep in (f"/get/mycourseweb?userid={uid}", f"/get/mycourse?userid={uid}"):
-            j = self._fetch_rwa(ep, tok, uid)
-            if isinstance(j, dict):
-                if str(j.get("status")) == "200":
-                    token_verified = True
-                if j.get("message") or j.get("msg"):
-                    last_msg = str(j.get("message") or j.get("msg"))
-            arr = self._extract_courses_list(j)
-            for c in arr:
-                if not isinstance(c, dict):
-                    continue
-                cid = str(c.get("id") or c.get("course_id") or "").strip()
-                if cid and cid not in seen:
-                    seen.add(cid)
-                    courses.append({
-                        "id": cid,
-                        "course_id": cid,
-                        "course_name": str(c.get("course_name") or f"Batch #{cid}").strip(),
-                        "exam_logo": str(c.get("exam_logo") or c.get("course_thumbnail") or "").replace("\\/", "/").strip(),
-                        "test_series_id": str(c.get("test_series_id") or "")
-                    })
-            if courses:
-                break
-
-        if not token_verified and not courses:
+        prof = self._fetch_rwa("/api/v1/app/me", tok, uid)
+        if not isinstance(prof, dict) or not (prof.get("id") or prof.get("fullName") or prof.get("phone")):
             return {
                 "ok": False,
                 "user_id": uid,
-                "message": f"Token invalid ya expire ho gaya hai! {last_msg}".strip()
+                "message": "Token verify nahi hua (Expired ya Rejected by New Server v1)."
             }
+
+        uid = str(prof.get("id") or uid).strip()
+        user_name = str(prof.get("fullName") or prof.get("name") or f"User #{uid}").strip()
+        courses = self._fetch_courses_for_token(tok, uid)
 
         return {
             "ok": True,
             "user_id": uid,
             "user_name": user_name,
             "courses": courses,
-            "message": f"Token Verified ({user_name})! {len(courses)} purchased course(s) mile."
+            "message": f"v1 Token Verified ({user_name})! {len(courses)} purchased course(s) mile."
         }
 
     def start_scan(self, mode="manual", target_course_id="", override_token=None, scan_target="both"):
@@ -348,13 +825,26 @@ class CourseMetadataScanner:
 
             if override_token and override_token.get("token"):
                 tok = clean_jwt_token(override_token["token"])
+                if not is_new_server_jwt(tok):
+                    return False, "Selected token purane TeachX server ka hai! Naya v1 Bearer token verify karein."
+                if is_jwt_expired(tok):
+                    return False, "Selected token expire ho chuka hai! Fresh token login karein."
                 uid = str(override_token.get("user_id") or "").strip() or extract_uid_from_jwt(tok)
                 tokens = [{"user_id": uid, "token": tok, "source": "selected"}]
             else:
-                tokens = course_vault_db.get_scanner_tokens()
+                raw_tokens = course_vault_db.get_scanner_tokens()
+                tokens = []
+                for tk in raw_tokens:
+                    t_str = clean_jwt_token(tk.get("token"))
+                    if not is_new_server_jwt(t_str):
+                        continue
+                    if is_jwt_expired(t_str):
+                        self._alert_token_expired_once(str(tk.get("user_id") or ""), tk.get("label", ""))
+                        continue
+                    tokens.append(tk)
 
             if not tokens:
-                return False, "Koi Scanner Token add nahi hai! Pehle Admin Panel mein RWA Token verify karein."
+                return False, "Koi active RWA v1 Scanner Token nahi hai! Pehle Saved Tokens ya Password/OTP se login karein."
 
             target_cid = str(target_course_id or "").strip()
             self._stop_flag = False
@@ -366,7 +856,7 @@ class CourseMetadataScanner:
             self.state["started_at"] = _now_ist_str()
             self.state["current_phase"] = (
                 f"[{target_label}] Scanning Batch #{target_cid}..."
-                if target_cid else f"[{target_label}] Fetching Purchased Batches..."
+                if target_cid else f"[{target_label}] Fetching Purchased Batches (v1)..."
             )
 
             self._thread = threading.Thread(
@@ -391,12 +881,17 @@ class CourseMetadataScanner:
     def _should_stop(self, mode):
         if self._stop_flag:
             return True
-        if mode == "nightly" and _now_ist().hour != config.NIGHTLY_SCAN_HOUR_IST:
-            return True
+        if mode == "nightly":
+            ns = course_vault_db.get_all_settings().get("nightly_scan", {})
+            if not ns.get("enabled", True):
+                return True
+            target_hr = int(ns.get("hour_ist", config.NIGHTLY_SCAN_HOUR_IST))
+            if _now_ist().hour != target_hr:
+                return True
         return False
 
     def _audit_course_db_missing(self, course_id, scan_target="both"):
-        """MongoDB audit: re-queues missing classes for the chosen scan_target (both / only_yt / only_tg)."""
+        """MongoDB audit: re-queues missing classes (respecting subject/topic skip_video!)."""
         requeued_db = 0
         cid = str(course_id or "").strip()
         if not cid:
@@ -413,7 +908,8 @@ class CourseMetadataScanner:
                         raw_thumb=str(doc.get("source_thumb") or ""),
                         has_pdf1=bool(doc.get("has_pdf1")),
                         has_pdf2=bool(doc.get("has_pdf2")),
-                        scan_target=scan_target
+                        scan_target=scan_target,
+                        topic_id=str(doc.get("topic_id") or "")
                     )
                     if any_miss and doc.get("status") != "pending":
                         upd = {
@@ -436,7 +932,7 @@ class CourseMetadataScanner:
         storage_full_hit = False
         target_label = {"both": "YT + TG", "only_yt": "ONLY YT", "only_tg": "ONLY TG"}.get(scan_target, "YT + TG")
         try:
-            self._log(f"Started {mode.upper()} Scan [{target_label}] (target={target_course_id or 'ALL'})...")
+            self._log(f"Started {mode.upper()} v1 Scan [{target_label}] (target={target_course_id or 'ALL'})...")
             courses = []
             seen_cids = set()
 
@@ -445,31 +941,25 @@ class CourseMetadataScanner:
                     break
                 tok = clean_jwt_token(tk.get("token"))
                 uid = str(tk.get("user_id") or "").strip() or extract_uid_from_jwt(tok)
-                if not tok or not uid:
+                if not tok or not uid or not is_new_server_jwt(tok):
                     continue
 
-                for ep in (f"/get/mycourseweb?userid={uid}", f"/get/mycourse?userid={uid}"):
-                    j = self._fetch_rwa(ep, tok, uid)
-                    arr = self._extract_courses_list(j)
-                    self._log(f"UID {uid} {ep} -> {len(arr)} course(s)")
-                    for c in arr:
-                        if not isinstance(c, dict):
-                            continue
-                        cid = str(c.get("id") or c.get("course_id") or "").strip()
-                        if not cid:
-                            continue
-                        if target_course_id and cid != target_course_id:
-                            continue
-                        if cid not in seen_cids:
-                            seen_cids.add(cid)
-                            courses.append((c, {"user_id": uid, "token": tok}))
-                            course_vault_db.upsert_course(c)
-                    if arr:
-                        break
+                arr = self._fetch_courses_for_token(tok, uid)
+                self._log(f"UID {uid} (v1 purchases) -> {len(arr)} course(s)")
+                for c in arr:
+                    cid = str(c.get("id") or c.get("course_id") or "").strip()
+                    if not cid:
+                        continue
+                    if target_course_id and cid != target_course_id:
+                        continue
+                    if cid not in seen_cids:
+                        seen_cids.add(cid)
+                        courses.append((c, {"user_id": uid, "token": tok}))
+                        course_vault_db.upsert_course(c)
 
             with self._lock:
                 self.state["courses_total"] = len(courses)
-            self._log(f"Selected {len(courses)} batch(es) for [{target_label}] Scan.")
+            self._log(f"Selected {len(courses)} batch(es) for [{target_label}] v1 Scan.")
 
             if not courses:
                 with self._lock:
@@ -488,9 +978,10 @@ class CourseMetadataScanner:
                 uid, tok = tk["user_id"], tk["token"]
 
                 eff = course_vault_db._effective_course_config(cid)
+                min_date = eff.get("min_date", "")
                 self._log(
-                    f"Batch #{cid} ({cname}) | Scan: {target_label} | Course Mode: {eff['upload_mode'].upper()} | "
-                    f"TG CH: {eff['tg_channel_id'] or 'Not Set'}"
+                    f"Batch #{cid} ({cname}) | Scan: {target_label} | Mode: {eff['upload_mode'].upper()} | "
+                    f"Qual: {eff.get('preferred_quality', 'best')} | TG CH: {eff['tg_channel_id'] or 'Not Set'}"
                 )
 
                 with self._lock:
@@ -499,59 +990,104 @@ class CourseMetadataScanner:
                     self.state["courses_done"] = c_idx - 1
                     self.state["progress_percent"] = int(((c_idx - 1) / max(1, len(courses))) * 100)
 
-                s_json = self._fetch_rwa(f"/get/allsubjectfrmlivecourseclass?courseid={cid}&start=-1", tok, uid)
-                subjects = (s_json.get("data") if isinstance(s_json, dict) else None) or []
-                if not isinstance(subjects, list):
-                    continue
+                subjects = self._fetch_paginated_items(
+                    f"/api/v1/digital-courses/paid-courses/{cid}/subjects?limit=50", tok, uid
+                )
+                if not subjects:
+                    subjects = self._fetch_paginated_items(
+                        f"/api/v1/digital-courses/paid-courses/owned/{cid}/subjects?limit=50", tok, uid
+                    )
                 self._log(f"Batch #{cid} -> {len(subjects)} subject(s)")
 
                 for sub in subjects:
                     if self._should_stop(mode) or storage_full_hit:
                         break
-                    sid = str(sub.get("subjectid") or sub.get("subject_id") or "").strip()
-                    sname = str(sub.get("subject_name") or sub.get("subjectname") or f"Subject #{sid}").strip()
+                    sid = str(sub.get("id") or sub.get("subjectid") or sub.get("subject_id") or "").strip()
+                    sname = str(sub.get("title") or sub.get("name") or sub.get("subject_name") or f"Subject #{sid}").strip()
                     if not sid:
                         continue
-                    course_vault_db.upsert_subject(cid, sub)
+
+                    norm_sub = {
+                        "subjectid": sid,
+                        "subject_id": sid,
+                        "subject_name": sname,
+                        "subject_logo": str(sub.get("thumbnailUrl") or sub.get("imageUrl") or sub.get("subject_logo") or "").replace("\\/", "/").strip()
+                    }
+                    course_vault_db.upsert_subject(cid, norm_sub)
+
+                    sub_cfg = course_vault_db._effective_course_config(cid, sid)
+                    if sub_cfg.get("skip_video"):
+                        self._log(f"⏭️ Subject '{sname}' (#{sid}): Video Skip ON (Saving Structure + Thumb + PDFs)")
+
                     with self._lock:
                         self.state["subjects_found"] += 1
                         self.state["current_subject"] = sname
 
-                    t_json = self._fetch_rwa(
-                        f"/get/alltopicfrmlivecourseclass?courseid={cid}&subjectid={sid}&start=-1", tok, uid
+                    chapters = self._fetch_paginated_items(
+                        f"/api/v1/digital-courses/paid-courses/{cid}/subjects/{sid}/chapters?limit=50", tok, uid
                     )
-                    topics = (t_json.get("data") if isinstance(t_json, dict) else None) or []
-                    if not isinstance(topics, list):
-                        continue
+                    if not chapters:
+                        chapters = self._fetch_paginated_items(
+                            f"/api/v1/digital-courses/paid-courses/owned/{cid}/subjects/{sid}/chapters?limit=50", tok, uid
+                        )
 
-                    for top in topics:
+                    for top in chapters:
                         if self._should_stop(mode) or storage_full_hit:
                             break
-                        tid = str(top.get("topicid") or top.get("topic_id") or "").strip()
-                        tname = str(top.get("topic_name") or top.get("topicname") or f"Topic #{tid}").strip()
+                        tid = str(top.get("id") or top.get("chapterId") or top.get("topicid") or top.get("topic_id") or "").strip()
+                        tname = str(top.get("title") or top.get("name") or top.get("topic_name") or f"Chapter #{tid}").strip()
                         if not tid:
                             continue
-                        course_vault_db.upsert_topic(cid, sid, top)
+
+                        norm_top = {
+                            "topicid": tid,
+                            "topic_id": tid,
+                            "topic_name": tname
+                        }
+                        course_vault_db.upsert_topic(cid, sid, norm_top)
                         with self._lock:
                             self.state["topics_found"] += 1
 
-                        l_json = self._fetch_rwa(
-                            f"/get/livecourseclassbycoursesubtopconceptapiv3?courseid={cid}&subjectid={sid}&topicid={tid}&conceptid=1&start=0",
+                        lessons = self._fetch_paginated_items(
+                            f"/api/v1/digital-courses/paid-courses/{cid}/subjects/{sid}/chapters/{tid}/lessons?limit=50",
                             tok, uid
                         )
-                        lectures = (l_json.get("data") if isinstance(l_json, dict) else None) or []
-                        if not isinstance(lectures, list):
-                            continue
+                        if not lessons:
+                            lessons = self._fetch_paginated_items(
+                                f"/api/v1/digital-courses/paid-courses/owned/{cid}/subjects/{sid}/chapters/{tid}/lessons?limit=50",
+                                tok, uid
+                            )
 
-                        for lec in lectures:
+                        for lec in lessons:
                             if self._should_stop(mode):
                                 break
-                            lid = str(lec.get("id") or "").strip()
+                            lid = str(lec.get("id") or lec.get("lecture_id") or "").strip()
                             if not lid:
                                 continue
 
+                            raw_dt = str(lec.get("date_and_time") or lec.get("publishedAt") or lec.get("createdAt") or "").strip()
+                            if min_date:
+                                lec_ymd = _extract_date_yyyy_mm_dd(raw_dt)
+                                if lec_ymd and lec_ymd < min_date:
+                                    with self._lock:
+                                        self.state["date_filtered_skipped"] += 1
+                                    continue
+
+                            pdf_cnt = int(lec.get("pdfCount") or 0)
+                            norm_lec = {
+                                "id": lid,
+                                "lecture_id": lid,
+                                "title": str(lec.get("title") or lec.get("Title") or f"Class #{lid}").strip(),
+                                "Title": str(lec.get("title") or lec.get("Title") or f"Class #{lid}").strip(),
+                                "date_and_time": raw_dt,
+                                "thumbnail": str(lec.get("thumbnailUrl") or lec.get("thumbnail") or "").replace("\\/", "/").strip(),
+                                "pdfCount": pdf_cnt,
+                                "pdf_link": "v1_pdf1" if pdf_cnt >= 1 else "",
+                                "pdf_link2": "v1_pdf2" if pdf_cnt >= 2 else ""
+                            }
+
                             res = course_vault_db.upsert_lecture_metadata(
-                                cid, cname, sid, sname, tid, tname, lec, scan_target=scan_target
+                                cid, cname, sid, sname, tid, tname, norm_lec, scan_target=scan_target
                             )
                             if res.get("storage_full"):
                                 storage_full_hit = True
@@ -559,6 +1095,8 @@ class CourseMetadataScanner:
                             if res.get("ok"):
                                 with self._lock:
                                     self.state["lectures_found"] += 1
+                                    if res.get("skip_video"):
+                                        self.state["video_skipped_count"] += 1
                                     if res.get("is_new"):
                                         self.state["new_lectures_queued"] += 1
                                     elif res.get("requeued"):
@@ -594,8 +1132,10 @@ class CourseMetadataScanner:
                     nq = self.state["new_lectures_queued"]
                     rq = self.state["requeued_missing"] + self.state["db_audit_requeued"]
                     sk = self.state["existing_skipped"]
-                    self.state["current_phase"] = f"[{target_label}] Done! {nq} new + {rq} missing re-queued ({sk} complete skipped)."
-                    self._log(f"✅ [{target_label}] Scan Done: {nq} new, {rq} re-queued, {sk} complete skipped.")
+                    vs = self.state["video_skipped_count"]
+                    extra_vs = f" • {vs} vid-skipped" if vs else ""
+                    self.state["current_phase"] = f"[{target_label}] Done! {nq} new + {rq} re-queued ({sk} skipped{extra_vs})."
+                    self._log(f"✅ [{target_label}] v1 Scan Done: {nq} new, {rq} re-queued, {sk} skipped{extra_vs}.")
         except Exception as e:
             with self._lock:
                 self.state["running"] = False
