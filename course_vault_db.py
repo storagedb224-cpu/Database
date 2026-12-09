@@ -753,7 +753,7 @@ class CourseVaultDB:
         return True
 
     # =========================================================
-    # SCANNER TOKENS (PERSISTENT LIST + LOOKUP + EXPIRED CLEANER)
+    # SCANNER TOKENS (PERSISTENT LIST + COOKIES + CREDENTIALS FOR 3-LAYER AUTO-REFRESH)
     # =========================================================
     def get_scanner_tokens(self):
         tokens = []
@@ -771,6 +771,8 @@ class CourseVaultDB:
                             "label": d.get("label") or "Scanner Account",
                             "token": tok,
                             "cookies": str(d.get("cookies") or ""),
+                            "identifier": str(d.get("identifier") or ""),
+                            "password": str(d.get("password") or ""),
                             "source": "db",
                             "added_at": d.get("added_at", ""),
                             "ts": int(d.get("ts") or 0)
@@ -794,6 +796,9 @@ class CourseVaultDB:
                         "user_id": uid,
                         "label": f"ENV Account #{idx}",
                         "token": tok,
+                        "cookies": "",
+                        "identifier": "",
+                        "password": "",
                         "source": "env",
                         "added_at": "Render ENV",
                         "ts": 0
@@ -809,7 +814,7 @@ class CourseVaultDB:
                 return tk
         return None
 
-    def upsert_scanner_token(self, user_id, token, label="Scanner Account", cookies=""):
+    def upsert_scanner_token(self, user_id, token, label="Scanner Account", cookies="", identifier="", password=""):
         primary = self.get_primary_db()
         uid = str(user_id or "").strip()
         tok = str(token or "").strip()
@@ -825,6 +830,11 @@ class CourseVaultDB:
         }
         if cookies:
             set_doc["cookies"] = str(cookies).strip()
+        if identifier:
+            set_doc["identifier"] = str(identifier).strip()
+        if password:
+            set_doc["password"] = str(password).strip()
+
         primary["db"].scanner_tokens.update_one(
             {"user_id": uid},
             {"$set": set_doc},
@@ -1138,7 +1148,6 @@ class CourseVaultDB:
                         continue
                     upd = {"skip_video": bool(skip_video), "updated_at": now_ist_str()}
                     if skip_video:
-                        # Check if thumbnail or PDFs are still missing
                         has_p1 = bool(doc.get("has_pdf1"))
                         has_p2 = bool(doc.get("has_pdf2"))
                         raw_th = str(doc.get("source_thumb") or "")
@@ -1416,7 +1425,6 @@ class CourseVaultDB:
             set_fields["seq_index"] = seq_num
             set_fields["seq_code"] = str(seq_num).zfill(3)
 
-        # If skip_video is ON and lecture has neither thumbnail nor PDF, save structure directly as completed (no wasted worker cycle)
         needs_asset_upload = (not skip_vid) or bool(raw_thumb) or has_pdf1 or has_pdf2
         init_status = "pending" if needs_asset_upload else "completed"
         init_yt_st = ("pending" if scan_target in ("both", "only_yt") else "skipped") if needs_asset_upload else "skipped"
@@ -1640,7 +1648,6 @@ class CourseVaultDB:
             except Exception:
                 pass
 
-        # 1. Manual Top-Priority Boosted lectures first, 2. High-Priority Courses, 3. Normal FIFO
         q_boost = dict(base_q)
         q_boost["priority_boost"] = {"$gt": 0}
         queries = [q_boost]
