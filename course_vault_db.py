@@ -59,7 +59,7 @@ def drive_image_url(file_id):
     fid = str(file_id or "").strip()
     if not fid:
         return ""
-    return f"https://lh3.googleusercontent.com/d/{fid}=w1000"
+    return f"https://drive.google.com/thumbnail?id={fid}&sz=w1000"
 
 
 def build_tg_msg_link(channel_id, msg_id, channel_link=""):
@@ -1070,7 +1070,7 @@ class CourseVaultDB:
             d["auto_scan_enabled"] = d.get("auto_scan_enabled", True) is not False
             d["tg_channel_id"] = d.get("tg_channel_id") or ""
             d["tg_channel_link"] = d.get("tg_channel_link") or ""
-            d["exam_logo"] = d.get("drive_thumb_url") or d.get("source_logo") or ""
+            d["exam_logo"] = drive_image_url(d.get("drive_thumb_id")) or d.get("source_logo") or ""
 
         docs.sort(key=lambda x: (0 if x.get("priority") == "high" else 1, -int(x.get("ts", 0))))
         ram_cache.set("cv_courses:all", docs, ttl_sec=25)
@@ -1202,7 +1202,7 @@ class CourseVaultDB:
             return []
         docs = [_clean_doc(d) for d in primary["db"].subjects.find({"course_id": cid}).sort("ts", 1)]
         for d in docs:
-            d["subject_logo"] = d.get("drive_logo_url") or d.get("source_logo") or ""
+            d["subject_logo"] = drive_image_url(d.get("drive_logo_id")) or d.get("source_logo") or ""
             d["tg_channel_id"] = d.get("tg_channel_id") or ""
             d["tg_topic_id"] = d.get("tg_topic_id") or ""
             d["tg_topic_index_msg_id"] = d.get("tg_topic_index_msg_id") or ""
@@ -1795,7 +1795,8 @@ class CourseVaultDB:
         """Portal-safe lecture object: ONLY clean stream & Drive PDFs (Zero TG links exposed to students)."""
         c = _clean_doc(d)
         c["playback_mode"] = playback_mode
-        c["thumbnail"] = c.get("drive_thumb_url") or c.get("source_thumb") or ""
+        c["drive_thumb_url"] = drive_image_url(c.get("drive_thumb_id")) or c.get("drive_thumb_url") or ""
+        c["thumbnail"] = c["drive_thumb_url"] or c.get("source_thumb") or ""
         c["drive_pdf1_url"] = f"https://drive.google.com/file/d/{c['drive_pdf1_id']}/preview" if c.get("drive_pdf1_id") else ""
         c["drive_pdf2_url"] = f"https://drive.google.com/file/d/{c['drive_pdf2_id']}/preview" if c.get("drive_pdf2_id") else ""
         c["skip_video"] = bool(c.get("skip_video", False))
