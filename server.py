@@ -176,7 +176,7 @@ def require_admin(fn):
 def health():
     return jsonify({
         "status": "online",
-        "service": "RWA Course Vault Backend (v1 Server + YT + TG Pro)",
+        "service": "RWA Course Vault Backend (v1 Server + Auto-Refresh + YT + TG Pro)",
         "api_base": config.RWA_API_BASE,
         "course_dbs": len(course_vault_db.dbs),
         "scanner_running": course_scanner.get_status().get("running", False),
@@ -245,11 +245,16 @@ def api_cv_single_lecture(lecture_id):
 @app.route("/api/worker/config", methods=["GET"])
 @require_admin
 def api_worker_config():
+    stream_proxy = getattr(
+        config,
+        "WORKER_STREAM_PROXY_URL",
+        config.WORKER_PROXY_URL.replace("/api?url=", "/stream?url=")
+    )
     return jsonify({
         "status": "success",
         "settings": course_vault_db.get_all_settings(),
         "tg_bots": course_vault_db.get_tg_bots(include_inactive=False),
-        "worker_stream_proxy": config.WORKER_PROXY_URL.replace("/api?url=", "/stream?url="),
+        "worker_stream_proxy": stream_proxy,
         "worker_raw_proxy": config.WORKER_RAW_PROXY_URL
     }), 200
 
@@ -403,7 +408,7 @@ def api_admin_yt_channel_meta():
 
 
 # =========================================================
-# TOKEN VERIFY, SAVED LOADER, DIRECT v1 LOGIN & CLOUD SYNC
+# TOKEN VERIFY, SAVED LOADER, DIRECT v1 LOGIN, AUTO-REFRESH & CLOUD SYNC
 # =========================================================
 @app.route("/api/admin/token/verify", methods=["POST"])
 @require_admin
@@ -446,6 +451,7 @@ def api_admin_token_load_saved():
         "user_id": res["user_id"],
         "user_name": res["user_name"],
         "courses": res.get("courses", []),
+        "tokens": course_scanner.list_enriched_tokens(),
         "message": res.get("message", "Courses loaded!")
     })
 
@@ -498,6 +504,15 @@ def api_admin_token_otp_verify():
     })
 
 
+@app.route("/api/admin/tokens/refresh", methods=["POST"])
+@require_admin
+def api_admin_tokens_refresh():
+    data = request.get_json(silent=True) or {}
+    uid = str(data.get("user_id") or "").strip()
+    res = course_scanner.auto_refresh_all_tokens(force_uid=uid, threshold_sec=1500)
+    return jsonify({"status": "success", **res})
+
+
 @app.route("/api/admin/tokens/sync_cloud", methods=["POST"])
 @require_admin
 def api_admin_tokens_sync_cloud():
@@ -516,7 +531,15 @@ def api_admin_tokens_clean_expired():
 @require_admin
 def api_admin_tokens():
     if request.method == "GET":
-        return jsonify({"status": "success", "tokens": course_scanner.list_enriched_tokens()})
+        tokens = course_scanner.list_enriched_tokens()
+        # Agar koi refreshable token expire ya expiring soon ho toh background me turant renew trigger kar dein
+        if any(t.get("expired") and t.get("auto_refresh_ready") for t in tokens):
+            threading.Thread(
+                target=course_scanner.auto_refresh_all_tokens,
+                kwargs={"threshold_sec": 1500},
+                daemon=True
+            ).start()
+        return jsonify({"status": "success", "tokens": tokens})
     data = request.get_json(silent=True) or {}
     if request.method == "POST":
         raw_tok = clean_jwt_token(data.get("token", ""))
@@ -844,15 +867,25 @@ def api_admin_report_send_now():
 
 
 # =========================================================
-# BACKGROUND SCHEDULERS (DYNAMIC NIGHTLY SCAN ON/OFF + REPORTS + BACKUP)
+# BACKGROUND SCHEDULERS (5-MIN TOKEN AUTO-REFRESH + NIGHTLY SCAN + REPORTS + BACKUP)
 # =========================================================
 def start_background_schedulers():
     def _loop():
+        last_token_refresh_ts = 0
         while True:
             try:
                 now = datetime.now(IST)
                 today = now.strftime("%Y-%m-%d")
+                now_ts = int(time.time())
 
+                # 1. PROACTIVE 5-MIN AUTO TOKEN REFRESH (Expires < 25 mins -> Renews Automatically)
+                if (now_ts - last_token_refresh_ts) >= 300:
+                    last_token_refresh_ts = now_ts
+                    ref_res = course_scanner.auto_refresh_all_tokens(threshold_sec=1500)
+                    if ref_res.get("refreshed", 0) > 0:
+                        print(f"🔄 [AutoTokenRefresher] Renewed {ref_res['refreshed']} token(s) cleanly!")
+
+                # 2. DYNAMIC NIGHTLY SCAN (ON/OFF FROM ADMIN PANEL)
                 settings = course_vault_db.get_all_settings()
                 ns = settings.get("nightly_scan", {})
                 if ns.get("enabled", True):
@@ -868,6 +901,7 @@ def start_background_schedulers():
 
                 rr = settings.get("retry_and_reports", {})
 
+                # 3. DAILY TELEGRAM REPORT
                 if rr.get("daily_report_enabled", True):
                     rep_hr = int(rr.get("daily_report_hour_ist", 22))
                     if now.hour == rep_hr and rr.get("last_daily_report_date") != today:
@@ -876,12 +910,12 @@ def start_background_schedulers():
                             rr["last_daily_report_date"] = today
                             course_vault_db.update_settings({"retry_and_reports": rr})
 
+                # 4. AUTO JSON BACKUP TO TELEGRAM
                 if rr.get("auto_json_backup_enabled", True):
                     every_n = max(1, int(rr.get("backup_every_uploads", 50)))
                     interval_sec = max(1, int(rr.get("backup_interval_hours", 24))) * 3600
                     uploads_since = int(rr.get("uploads_since_backup", 0))
                     last_bk = int(rr.get("last_backup_ts", 0))
-                    now_ts = int(time.time())
 
                     if uploads_since >= every_n:
                         send_json_backup_to_telegram(reason=f"Auto Backup ({uploads_since} new uploads)")
@@ -896,5 +930,5 @@ def start_background_schedulers():
 
 if __name__ == "__main__":
     start_background_schedulers()
-    print(f"🚀 RWA Course Vault Backend (v1 Server + YT + TG Pro) running on port {config.PORT} (DBs={len(course_vault_db.dbs)})")
+    print(f"🚀 RWA Course Vault Backend (v1 Server + Auto-Refresh + YT + TG Pro) running on port {config.PORT} (DBs={len(course_vault_db.dbs)})")
     serve(app, host="0.0.0.0", port=config.PORT, threads=config.WAITRESS_THREADS, connection_limit=500, channel_timeout=60)
