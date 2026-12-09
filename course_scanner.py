@@ -54,12 +54,12 @@ def is_new_server_jwt(jwt_str):
     return bool(payload.get("sub") or payload.get("did") or payload.get("sid"))
 
 
-def is_jwt_expired(jwt_str):
+def is_jwt_expired(jwt_str, grace_seconds=0):
     payload = _decode_jwt_payload(jwt_str)
     if not isinstance(payload, dict) or not payload.get("exp"):
         return False
     try:
-        return time.time() >= float(payload["exp"])
+        return (time.time() + float(grace_seconds)) >= float(payload["exp"])
     except Exception:
         return False
 
@@ -67,18 +67,18 @@ def is_jwt_expired(jwt_str):
 def get_jwt_expiry_info(jwt_str):
     tok = clean_jwt_token(jwt_str)
     if not tok or "." not in tok:
-        return {"status": "INVALID", "is_v1": False, "expired": True, "exp_ts": 0, "exp_ist": "--", "remaining_text": "Invalid"}
+        return {"status": "INVALID", "is_v1": False, "expired": True, "exp_ts": 0, "exp_ist": "--", "remaining_text": "Invalid", "remaining_sec": 0}
     if not is_new_server_jwt(tok):
-        return {"status": "LEGACY_TEACHX", "is_v1": False, "expired": True, "exp_ts": 0, "exp_ist": "Old TeachX", "remaining_text": "Replace"}
+        return {"status": "LEGACY_TEACHX", "is_v1": False, "expired": True, "exp_ts": 0, "exp_ist": "Old TeachX", "remaining_text": "Replace", "remaining_sec": 0}
 
     payload = _decode_jwt_payload(tok)
     exp_ts = int(payload.get("exp") or 0)
     if not exp_ts:
-        return {"status": "ACTIVE", "is_v1": True, "expired": False, "exp_ts": 0, "exp_ist": "No Expiry", "remaining_text": "Active"}
+        return {"status": "ACTIVE", "is_v1": True, "expired": False, "exp_ts": 0, "exp_ist": "No Expiry", "remaining_text": "Active", "remaining_sec": 999999}
 
     rem = exp_ts - int(time.time())
     if rem <= 0:
-        return {"status": "EXPIRED", "is_v1": True, "expired": True, "exp_ts": exp_ts, "exp_ist": ts_to_ist_str(exp_ts), "remaining_text": "Expired"}
+        return {"status": "EXPIRED", "is_v1": True, "expired": True, "exp_ts": exp_ts, "exp_ist": ts_to_ist_str(exp_ts), "remaining_text": "Expired", "remaining_sec": 0}
 
     days = rem // 86400
     hrs = (rem % 86400) // 3600
@@ -90,7 +90,8 @@ def get_jwt_expiry_info(jwt_str):
         "expired": False,
         "exp_ts": exp_ts,
         "exp_ist": ts_to_ist_str(exp_ts),
-        "remaining_text": rem_txt
+        "remaining_text": rem_txt,
+        "remaining_sec": rem
     }
 
 
@@ -117,9 +118,9 @@ def extract_did_from_jwt(jwt_str):
     return FALLBACK_DEVICE_ID
 
 
-def build_v1_headers(token="", include_json=False, cookie_str="", extra_headers=None):
+def build_v1_headers(token="", include_json=False, cookie_str="", extra_headers=None, device_id=""):
     tok = clean_jwt_token(token)
-    did = extract_did_from_jwt(tok) if tok else FALLBACK_DEVICE_ID
+    did = str(device_id or "").strip() or (extract_did_from_jwt(tok) if tok else FALLBACK_DEVICE_ID)
     headers = {
         "Accept": "application/json",
         "x-device-id": did,
@@ -143,13 +144,16 @@ def build_v1_headers(token="", include_json=False, cookie_str="", extra_headers=
 
 
 def _merge_cookie_map(cookie_map, raw_header):
+    """Safely parses single OR comma-joined Set-Cookie / x-rwa-set-cookie headers without breaking rwa_app_refresh."""
     if not raw_header:
         return cookie_map
-    for pair in str(raw_header).split(";"):
-        if "=" in pair:
-            k, v = pair.split("=", 1)
+    cleaned = re.sub(r"expires=[^;]+", "", str(raw_header), flags=re.IGNORECASE)
+    skip_keys = {"path", "domain", "expires", "max-age", "samesite", "secure", "httponly", "priority"}
+    for part in re.split(r"[;,]\s*", cleaned):
+        if "=" in part:
+            k, v = part.split("=", 1)
             k, v = k.strip(), v.strip()
-            if k and v and k.lower() not in ("path", "domain", "expires", "max-age", "samesite", "secure", "httponly"):
+            if k and v and k.lower() not in skip_keys:
                 cookie_map[k] = v
     return cookie_map
 
@@ -225,7 +229,6 @@ def pick_best_video_url(item, preferred_quality="auto"):
 
     pref = str(preferred_quality or "auto").lower().strip()
 
-    # 1. New RWA Server v1 primary format: { "video": { "url": "https://..." } }
     v_obj = item.get("video")
     if isinstance(v_obj, dict) and v_obj.get("url"):
         u = decrypt_appx_str(str(v_obj.get("url")))
@@ -236,7 +239,6 @@ def pick_best_video_url(item, preferred_quality="auto"):
         if u.startswith("http") and "playlist_eof.m3u8" not in u:
             return u
 
-    # 2. Multi-link / Quality array fallback
     candidates = []
     for key in ("videos", "qualities", "encrypted_links", "livestream_links", "download_links"):
         arr = item.get(key) or []
@@ -285,6 +287,7 @@ def pick_best_video_url(item, preferred_quality="auto"):
 class CourseMetadataScanner:
     def __init__(self):
         self._lock = threading.RLock()
+        self._refresh_lock = threading.RLock()
         self._thread = None
         self._stop_flag = False
         self.alert_callback = None
@@ -335,6 +338,15 @@ class CourseMetadataScanner:
             except Exception:
                 pass
 
+    def _save_token_safe(self, user_id, token, label="Scanner Account", cookies="", identifier="", password=""):
+        try:
+            return course_vault_db.upsert_scanner_token(
+                user_id, token, label,
+                cookies=cookies, identifier=identifier, password=password
+            )
+        except TypeError:
+            return course_vault_db.upsert_scanner_token(user_id, token, label, cookies=cookies)
+
     def _alert_token_expired_once(self, uid, label="", reason="HTTP 401 / Expired"):
         settings = course_vault_db.get_all_settings()
         ns = settings.get("nightly_scan", {})
@@ -350,7 +362,7 @@ class CourseMetadataScanner:
             f"⚠️ <b>RWA v1 Scanner Token Expired!</b>\n"
             f"👤 Account: <b>{label or 'UID #' + key}</b> (UID: <code>{key}</code>)\n"
             f"📌 Reason: {reason}\n"
-            f"💡 Admin Panel → Token & Scan tab me Password/OTP Login ya Cloud Sync karke fresh token update karein."
+            f"💡 Admin Panel → Token & Scan tab me Password/OTP Login karein taaki Auto-Refresh active ho jaye."
         )
 
     def get_status(self):
@@ -360,10 +372,10 @@ class CourseMetadataScanner:
     # =========================================================
     # WORKER PROXY & AUTH CALLER (GET / POST + COOKIE JAR)
     # =========================================================
-    def _worker_post(self, full_url, payload_dict, cookie_map=None, token=""):
+    def _worker_post(self, full_url, payload_dict, cookie_map=None, token="", device_id=""):
         cmap = dict(cookie_map or {})
         c_str = _format_cookie_map(cmap)
-        headers = build_v1_headers(token, include_json=True, cookie_str=c_str)
+        headers = build_v1_headers(token, include_json=True, cookie_str=c_str, device_id=device_id)
         body_str = json.dumps(payload_dict or {})
 
         targets = []
@@ -378,6 +390,10 @@ class CourseMetadataScanner:
                 set_c = r.headers.get("x-rwa-set-cookie") or r.headers.get("Set-Cookie") or ""
                 if set_c:
                     _merge_cookie_map(cmap, set_c)
+                if r.cookies:
+                    for ck_k, ck_v in r.cookies.items():
+                        if ck_k and ck_v:
+                            cmap[ck_k] = ck_v
                 try:
                     data = r.json()
                 except Exception:
@@ -387,32 +403,123 @@ class CourseMetadataScanner:
                 last_err = str(e)[:80]
         return {"ok": False, "status": 0, "data": {"message": last_err or "Network Error"}, "cookies": cmap}
 
-    def _try_refresh_v1_token(self, uid, cookie_str, label=""):
-        """Auto-refreshes expired RWA v1 accessToken using saved rwa_app_refresh cookie."""
-        if not cookie_str or "rwa_app_refresh=" not in str(cookie_str):
-            return ""
-        try:
-            cmap = {}
-            _merge_cookie_map(cmap, str(cookie_str))
-            res = self._worker_post(
-                f"{config.RWA_WEB_AUTH_BASE}/api/app-session/refresh",
-                {},
-                cookie_map=cmap
-            )
-            rdata = res.get("data") if isinstance(res.get("data"), dict) else {}
-            new_tok = clean_jwt_token(
-                rdata.get("accessToken") or (rdata.get("session") or {}).get("accessToken") or ""
-            )
-            if res.get("ok") and new_tok and is_new_server_jwt(new_tok):
-                new_cookie = _format_cookie_map(res.get("cookies") or cmap)
-                course_vault_db.upsert_scanner_token(
-                    uid, new_tok, label or f"User #{uid}", cookies=new_cookie
+    def _try_refresh_v1_token(self, uid, cookie_str, label="", old_token="", identifier="", password=""):
+        """
+        3-Layer Automatic Token Renewal:
+        1. Refresh via saved rwa_app_refresh cookie (/api/app-session/refresh)
+        2. Silent re-login via saved identifier + password (if logged in with password)
+        3. Pull newer active token for same UID from Cloud Server DB (/api/get_tokens)
+        """
+        uid_str = str(uid or "").strip()
+        did = extract_did_from_jwt(old_token) if old_token else FALLBACK_DEVICE_ID
+
+        # LAYER 1: Refresh Cookie (/api/app-session/refresh)
+        if cookie_str and "rwa_app_refresh=" in str(cookie_str):
+            try:
+                cmap = {}
+                _merge_cookie_map(cmap, str(cookie_str))
+                res = self._worker_post(
+                    f"{config.RWA_WEB_AUTH_BASE}/api/app-session/refresh",
+                    {},
+                    cookie_map=cmap,
+                    device_id=did
                 )
-                self._log(f"🔄 Auto-refreshed v1 token for UID {uid}")
-                return new_tok
-        except Exception:
-            pass
+                rdata = res.get("data") if isinstance(res.get("data"), dict) else {}
+                new_tok = clean_jwt_token(
+                    rdata.get("accessToken") or (rdata.get("session") or {}).get("accessToken") or ""
+                )
+                if res.get("ok") and new_tok and is_new_server_jwt(new_tok) and not is_jwt_expired(new_tok):
+                    new_cookie = _format_cookie_map(res.get("cookies") or cmap)
+                    self._save_token_safe(
+                        uid_str or extract_uid_from_jwt(new_tok),
+                        new_tok,
+                        label or f"User #{uid_str}",
+                        cookies=new_cookie,
+                        identifier=identifier,
+                        password=password
+                    )
+                    self._log(f"🔄 [Cookie Refresh] Auto-renewed token for {label or uid_str}")
+                    return new_tok
+            except Exception as e:
+                self._log(f"⚠️ Cookie refresh failed for {uid_str}: {str(e)[:60]}")
+
+        # LAYER 2: Silent Password Re-Login Fallback
+        if identifier and password:
+            try:
+                res = self.login_with_password(identifier, password, save_courses_check=False)
+                if res.get("ok") and res.get("token"):
+                    self._log(f"🔄 [Password Auto-Relogin] Renewed token for {label or uid_str}")
+                    return clean_jwt_token(res["token"])
+            except Exception as e:
+                self._log(f"⚠️ Password re-login failed for {uid_str}: {str(e)[:60]}")
+
+        # LAYER 3: Cloud Server DB Newer Token Fallback (for same UID)
+        if uid_str:
+            try:
+                for ct in self._get_cloud_fallback_tokens(force=True):
+                    if str(ct.get("user_id") or "").strip() == uid_str:
+                        ctok = clean_jwt_token(ct.get("token"))
+                        if ctok and ctok != clean_jwt_token(old_token) and not is_jwt_expired(ctok):
+                            self._save_token_safe(
+                                uid_str, ctok, label or ct.get("label") or f"User #{uid_str}",
+                                cookies=cookie_str, identifier=identifier, password=password
+                            )
+                            self._log(f"🔄 [Cloud Sync] Pulled fresh token for {label or uid_str}")
+                            return ctok
+            except Exception:
+                pass
+
         return ""
+
+    def auto_refresh_all_tokens(self, force_uid="", threshold_sec=1500):
+        """
+        Proactively checks all DB tokens. Any token expiring within 25 mins (1500s) or already expired
+        is automatically renewed in background so it never sits EXPIRED.
+        """
+        with self._refresh_lock:
+            refreshed_count = 0
+            checked_count = 0
+            failed_uids = []
+            raw_tokens = course_vault_db.get_scanner_tokens()
+
+            for tk in raw_tokens:
+                if tk.get("source") != "db":
+                    continue
+                uid = str(tk.get("user_id") or "").strip()
+                if force_uid and uid != str(force_uid).strip():
+                    continue
+                raw = clean_jwt_token(tk.get("token"))
+                if not is_new_server_jwt(raw):
+                    continue
+
+                checked_count += 1
+                info = get_jwt_expiry_info(raw)
+                needs_refresh = bool(force_uid) or info["expired"] or (info.get("remaining_sec", 0) <= threshold_sec)
+                if not needs_refresh:
+                    continue
+
+                ck = str(tk.get("cookies") or "")
+                ident = str(tk.get("identifier") or "")
+                pwd = str(tk.get("password") or "")
+                lbl = str(tk.get("label") or f"User #{uid}")
+
+                new_tok = self._try_refresh_v1_token(
+                    uid, ck, label=lbl, old_token=raw, identifier=ident, password=pwd
+                )
+                if new_tok:
+                    refreshed_count += 1
+                else:
+                    failed_uids.append(uid)
+                    if info["expired"]:
+                        self._alert_token_expired_once(uid, lbl, "Auto-refresh possible nahi (No Cookie/Password saved)")
+
+            return {
+                "ok": True,
+                "checked": checked_count,
+                "refreshed": refreshed_count,
+                "failed_uids": failed_uids,
+                "tokens": self.list_enriched_tokens()
+            }
 
     def _fetch_rwa(self, endpoint, token="", uid=""):
         """Fetches New RWA v1 API directly first, then auto-falls back to Cloudflare Worker /api?url=."""
@@ -468,7 +575,7 @@ class CourseMetadataScanner:
     # =========================================================
     # DIRECT RWA v1 PASSWORD LOGIN & OTP LOGIN (FROM ADMIN PANEL)
     # =========================================================
-    def login_with_password(self, raw_identifier, raw_password):
+    def login_with_password(self, raw_identifier, raw_password, save_courses_check=True):
         ident = str(raw_identifier or "").strip()
         pwd = str(raw_password or "").strip()
         if not ident or not pwd:
@@ -509,15 +616,25 @@ class CourseMetadataScanner:
             )
             return {"ok": False, "message": f"Password Login Failed: {err_msg}"}
 
-        ver = self.verify_token_and_fetch_courses(access_token)
+        clean_tok = clean_jwt_token(access_token)
+        saved_cookie = _format_cookie_map(pass_res.get("cookies") or cmap)
+
+        if not save_courses_check:
+            uid = extract_uid_from_jwt(clean_tok)
+            prof = self._fetch_rwa("/api/v1/app/me", clean_tok, uid) or {}
+            uname = str(prof.get("fullName") or prof.get("name") or f"User #{uid}").strip()
+            self._save_token_safe(uid, clean_tok, uname, cookies=saved_cookie, identifier=ident, password=pwd)
+            return {"ok": True, "user_id": uid, "user_name": uname, "token": clean_tok}
+
+        ver = self.verify_token_and_fetch_courses(clean_tok)
         if not ver.get("ok"):
             return ver
 
-        saved_cookie = _format_cookie_map(pass_res.get("cookies") or cmap)
-        course_vault_db.upsert_scanner_token(
-            ver["user_id"], clean_jwt_token(access_token), ver["user_name"], cookies=saved_cookie
+        self._save_token_safe(
+            ver["user_id"], clean_tok, ver["user_name"],
+            cookies=saved_cookie, identifier=ident, password=pwd
         )
-        return {**ver, "token": clean_jwt_token(access_token)}
+        return {**ver, "token": clean_tok}
 
     def send_otp_login(self, raw_phone):
         phone = re.sub(r"^\+91", "", str(raw_phone or "").strip()).replace(" ", "")
@@ -580,15 +697,14 @@ class CourseMetadataScanner:
             return {"ok": False, "message": f"OTP Verify Failed: {err_msg}"}
 
         self._otp_sessions.pop(req_id, None)
-        ver = self.verify_token_and_fetch_courses(access_token)
+        clean_tok = clean_jwt_token(access_token)
+        ver = self.verify_token_and_fetch_courses(clean_tok)
         if not ver.get("ok"):
             return ver
 
         saved_cookie = _format_cookie_map(v_res.get("cookies") or cmap)
-        course_vault_db.upsert_scanner_token(
-            ver["user_id"], clean_jwt_token(access_token), ver["user_name"], cookies=saved_cookie
-        )
-        return {**ver, "token": clean_jwt_token(access_token)}
+        self._save_token_safe(ver["user_id"], clean_tok, ver["user_name"], cookies=saved_cookie)
+        return {**ver, "token": clean_tok}
 
     # =========================================================
     # SAVED TOKENS MANAGEMENT, CLOUD SYNC & EXPIRED CLEANER
@@ -601,13 +717,17 @@ class CourseMetadataScanner:
             info = get_jwt_expiry_info(raw)
             uid = str(tk.get("user_id") or "").strip() or extract_uid_from_jwt(raw)
             masked = f"{raw[:18]}...{raw[-10:]}" if len(raw) > 32 else raw
+            has_ref = "rwa_app_refresh=" in str(tk.get("cookies") or "")
+            has_pwd = bool(tk.get("identifier") and tk.get("password"))
             enriched.append({
                 "user_id": uid,
                 "label": tk.get("label") or f"User #{uid}",
                 "source": tk.get("source") or "db",
                 "added_at": tk.get("added_at") or "",
                 "token_preview": masked,
-                "has_refresh": "rwa_app_refresh=" in str(tk.get("cookies") or ""),
+                "has_refresh": has_ref,
+                "has_password": has_pwd,
+                "auto_refresh_ready": has_ref or has_pwd,
                 "status": info["status"],
                 "is_v1": info["is_v1"],
                 "expired": info["expired"],
@@ -641,10 +761,16 @@ class CourseMetadataScanner:
                 seen.add(raw_tok)
                 uid = extract_uid_from_jwt(raw_tok)
                 lbl = (t.get("name") or t.get("label") or f"Cloud #{uid}") if isinstance(t, dict) else f"Cloud #{uid}"
+                ident = (t.get("phone") or t.get("email") or "") if isinstance(t, dict) else ""
+                pwd = (t.get("password") or "") if isinstance(t, dict) else ""
+                if str(pwd).strip().lower() in ("n/a", "otp verified", "logged via token", "none"):
+                    pwd = ""
                 out.append({
                     "user_id": uid,
                     "label": str(lbl),
                     "token": raw_tok,
+                    "identifier": str(ident).strip(),
+                    "password": str(pwd).strip(),
                     "source": "cloud_db"
                 })
             self._cloud_tokens_cache = out
@@ -665,7 +791,11 @@ class CourseMetadataScanner:
             prof = self._fetch_rwa("/api/v1/app/me", tok, uid)
             if isinstance(prof, dict) and (prof.get("fullName") or prof.get("name")):
                 label = str(prof.get("fullName") or prof.get("name")).strip()
-                course_vault_db.upsert_scanner_token(uid, tok, label)
+                self._save_token_safe(
+                    uid, tok, label,
+                    identifier=tk.get("identifier", ""),
+                    password=tk.get("password", "")
+                )
                 imported += 1
         return {
             "ok": True,
@@ -682,8 +812,8 @@ class CourseMetadataScanner:
             if tk.get("source") != "db":
                 continue
             info = get_jwt_expiry_info(tk.get("token"))
-            has_refresh = "rwa_app_refresh=" in str(tk.get("cookies") or "")
-            if (info["expired"] and not has_refresh) or not info["is_v1"]:
+            can_auto = ("rwa_app_refresh=" in str(tk.get("cookies") or "")) or bool(tk.get("identifier") and tk.get("password"))
+            if (info["expired"] and not can_auto) or not info["is_v1"]:
                 to_remove.append(tk.get("user_id"))
         removed = course_vault_db.clean_scanner_tokens(to_remove)
         return {
@@ -701,15 +831,17 @@ class CourseMetadataScanner:
         tok = clean_jwt_token(tk["token"])
         ck = str(tk.get("cookies") or "")
         lbl = str(tk.get("label") or "")
+        ident = str(tk.get("identifier") or "")
+        pwd = str(tk.get("password") or "")
 
-        if is_jwt_expired(tok) and ck:
-            refreshed = self._try_refresh_v1_token(user_id, ck, lbl)
+        if is_jwt_expired(tok, grace_seconds=120):
+            refreshed = self._try_refresh_v1_token(user_id, ck, lbl, old_token=tok, identifier=ident, password=pwd)
             if refreshed:
                 tok = refreshed
 
         res = self.verify_token_and_fetch_courses(tok, explicit_uid=user_id)
-        if not res.get("ok") and ck:
-            refreshed = self._try_refresh_v1_token(user_id, ck, lbl)
+        if not res.get("ok"):
+            refreshed = self._try_refresh_v1_token(user_id, ck, lbl, old_token=tok, identifier=ident, password=pwd)
             if refreshed:
                 res = self.verify_token_and_fetch_courses(refreshed, explicit_uid=user_id)
 
@@ -804,10 +936,12 @@ class CourseMetadataScanner:
                 uid = str(tk.get("user_id") or "").strip()
                 ck = str(tk.get("cookies") or "")
                 lbl = str(tk.get("label") or "")
+                ident = str(tk.get("identifier") or "")
+                pwd = str(tk.get("password") or "")
                 if not tok or not is_new_server_jwt(tok):
                     continue
-                if is_jwt_expired(tok) and ck:
-                    refreshed = self._try_refresh_v1_token(uid, ck, lbl)
+                if is_jwt_expired(tok, grace_seconds=120):
+                    refreshed = self._try_refresh_v1_token(uid, ck, lbl, old_token=tok, identifier=ident, password=pwd)
                     if refreshed:
                         tok = refreshed
                 if tok in seen:
@@ -907,21 +1041,25 @@ class CourseMetadataScanner:
                 if not tk or not is_new_server_jwt(tk.get("token")):
                     return False, f"Saved UID #{saved_uid} ka token invalid hai! Re-login karein."
                 tok = clean_jwt_token(tk.get("token"))
-                if is_jwt_expired(tok):
-                    refreshed = self._try_refresh_v1_token(saved_uid, tk.get("cookies", ""), tk.get("label", ""))
+                if is_jwt_expired(tok, grace_seconds=120):
+                    refreshed = self._try_refresh_v1_token(
+                        saved_uid, tk.get("cookies", ""), tk.get("label", ""),
+                        old_token=tok, identifier=tk.get("identifier", ""), password=tk.get("password", "")
+                    )
                     if refreshed:
                         tk = {**tk, "token": refreshed}
                     else:
-                        return False, f"Saved UID #{saved_uid} ka token expire ho gaya hai! Re-login karein."
+                        return False, f"Saved UID #{saved_uid} ka token expire ho gaya hai! Password/OTP se login karein."
                 tokens = [tk]
             else:
                 raw_tokens = course_vault_db.get_scanner_tokens()
                 for tk in raw_tokens:
                     if is_new_server_jwt(tk.get("token")):
                         tok = clean_jwt_token(tk.get("token"))
-                        if is_jwt_expired(tok):
+                        if is_jwt_expired(tok, grace_seconds=120):
                             refreshed = self._try_refresh_v1_token(
-                                tk.get("user_id"), tk.get("cookies", ""), tk.get("label", "")
+                                tk.get("user_id"), tk.get("cookies", ""), tk.get("label", ""),
+                                old_token=tok, identifier=tk.get("identifier", ""), password=tk.get("password", "")
                             )
                             if refreshed:
                                 tokens.append({**tk, "token": refreshed})
@@ -931,7 +1069,7 @@ class CourseMetadataScanner:
                             tokens.append(tk)
 
             if not tokens:
-                return False, "Koi active RWA v1 Scanner Token nahi hai! Token & Scan tab me Login ya Token add karein."
+                return False, "Koi active RWA v1 Scanner Token nahi hai! Token & Scan tab me Password/OTP Login karein."
 
             target_cid = str(target_course_id or "").strip()
             self._stop_flag = False
@@ -979,7 +1117,6 @@ class CourseMetadataScanner:
         return False
 
     def _audit_course_db_missing(self, course_id, scan_target="both"):
-        """MongoDB audit: re-queues missing classes for the chosen scan_target while respecting skip_video."""
         requeued_db = 0
         cid = str(course_id or "").strip()
         if not cid:
