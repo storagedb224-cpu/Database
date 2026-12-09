@@ -62,13 +62,14 @@ ADMIN_IDS = [
     if x.strip().lstrip("-").isdigit()
 ]
 
-# RWA Token(s) for Metadata Scanning (Optional: can also add from Admin Panel)
-# Format: userId:jwt_token (comma/newline separated for multiple accounts)
+# RWA v1 Token(s) for Metadata Scanning (Optional: Admin Panel se bhi add/login kar sakte hain)
+# Format: userId:jwt_token OR direct jwt_token (comma/newline separated)
 SCANNER_TOKENS_RAW = os.getenv("SCANNER_TOKENS", "").strip()
 
 DEFAULT_ALLOWED_ORIGINS = ",".join([
     "https://rwawebportal-alt.github.io",
     "https://pdfdownloader22-netizen.github.io",
+    "https://storagedb224-cpu.github.io",
     "http://localhost:5500",
     "http://127.0.0.1:5500"
 ])
@@ -78,11 +79,19 @@ ALLOWED_ORIGINS = [
     if o.strip().strip('"').strip("'")
 ]
 
-# Upstream RWA API & Worker Fallback
-RWA_API_BASE = os.getenv("RWA_API_BASE", "https://rozgarapinew.teachx.in").strip()
-WORKER_PROXY_URL = os.getenv("WORKER_PROXY_URL", "https://test.src22420.workers.dev/?url=").strip()
+# =========================================================
+# NEW RWA SERVER v1 & CLOUDFLARE WORKER PROXY
+# =========================================================
+RWA_API_BASE = os.getenv("RWA_API_BASE", "https://api-prod.rojgarwithankit.co.in").strip().rstrip("/")
+RWA_WEB_AUTH_BASE = os.getenv("RWA_WEB_AUTH_BASE", "https://rojgarwithankit.co.in").strip().rstrip("/")
+WORKER_PROXY_URL = os.getenv("WORKER_PROXY_URL", "https://wild-surf-3c1b.miniappr22.workers.dev/api?url=").strip()
+WORKER_RAW_PROXY_URL = os.getenv("WORKER_RAW_PROXY_URL", "https://wild-surf-3c1b.miniappr22.workers.dev/proxy?url=").strip()
+WORKER_STREAM_PROXY_URL = os.getenv("WORKER_STREAM_PROXY_URL", "https://wild-surf-3c1b.miniappr22.workers.dev/stream?url=").strip()
 
-# Server & Nightly Auto-Scan Schedule (11:00 PM - 12:00 AM IST)
+# Cloud Server Token Pool Sync URL (New Bot Server)
+BOT_TOKENS_API_URL = os.getenv("BOT_TOKENS_API_URL", "https://rwaweb-hp11.onrender.com/api/get_tokens").strip()
+
+# Server & Default Nightly Auto-Scan Schedule (Admin Panel se ON/OFF aur time change ho sakta hai)
 WAITRESS_THREADS = int(os.getenv("WAITRESS_THREADS", "16"))
 NIGHTLY_SCAN_HOUR_IST = int(os.getenv("NIGHTLY_SCAN_HOUR_IST", "23"))
 PORT = int(os.getenv("PORT", "10000"))
