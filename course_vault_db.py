@@ -87,6 +87,13 @@ DEFAULT_SETTINGS = {
         "topic_pinned_index": True,
         "sequential_indexing": True
     },
+    "nightly_scan": {
+        "enabled": True,
+        "hour_ist": config.NIGHTLY_SCAN_HOUR_IST,
+        "scan_target": "both",
+        "token_expiry_alert": True,
+        "last_run_date": ""
+    },
     "captions": {
         "branding_tag": "RWB",
         "channel_link": "",
@@ -133,13 +140,6 @@ DEFAULT_SETTINGS = {
         "min_free_gb": 2.0,
         "battery_guard_enabled": True,
         "min_battery_pct": 15
-    },
-    "nightly_scan": {
-        "enabled": True,
-        "hour_ist": int(getattr(config, "NIGHTLY_SCAN_HOUR_IST", 23)),
-        "scan_target": "both",
-        "last_run_date": "",
-        "notify_token_expiry": True
     },
     "retry_and_reports": {
         "auto_retry_enabled": True,
@@ -270,6 +270,7 @@ class CourseVaultDB:
             db.lectures.create_index("status")
             db.lectures.create_index("yt_status")
             db.lectures.create_index("tg_status")
+            db.lectures.create_index("priority_boost")
             db.scanner_tokens.create_index("user_id", unique=True)
             db.tg_bots.create_index("bot_id", unique=True)
             db.yt_channels.create_index("client_key", unique=True)
@@ -377,21 +378,6 @@ class CourseVaultDB:
             except Exception:
                 pass
         return self.update_settings({"worker_control": wc})
-
-    def set_nightly_scan_control(self, enabled=None, hour_ist=None, scan_target=None, notify_token_expiry=None):
-        ns = self.get_all_settings().get("nightly_scan", {})
-        if enabled is not None:
-            ns["enabled"] = bool(enabled)
-        if hour_ist is not None:
-            try:
-                ns["hour_ist"] = max(0, min(23, int(hour_ist)))
-            except Exception:
-                pass
-        if scan_target in ("both", "only_yt", "only_tg"):
-            ns["scan_target"] = scan_target
-        if notify_token_expiry is not None:
-            ns["notify_token_expiry"] = bool(notify_token_expiry)
-        return self.update_settings({"nightly_scan": ns})
 
     # =========================================================
     # YOUTUBE QUOTA, DAILY LIMIT & PER-CHANNEL ANALYTICS
@@ -767,31 +753,11 @@ class CourseVaultDB:
         return True
 
     # =========================================================
-    # SCANNER TOKENS (PERSISTENT LIST + 1-CLICK LOOKUP + CLEANER)
+    # SCANNER TOKENS (PERSISTENT LIST + LOOKUP + EXPIRED CLEANER)
     # =========================================================
     def get_scanner_tokens(self):
         tokens = []
         seen = set()
-
-        if config.SCANNER_TOKENS_RAW:
-            for part in config.SCANNER_TOKENS_RAW.replace("\n", ",").split(","):
-                p = part.strip()
-                if not p:
-                    continue
-                if ":" in p and not p.startswith("eyJ"):
-                    uid, tok = p.split(":", 1)
-                    uid, tok = uid.strip(), tok.strip()
-                else:
-                    uid, tok = "", p
-                if tok and tok not in seen:
-                    seen.add(tok)
-                    tokens.append({
-                        "user_id": uid,
-                        "label": f"ENV Account ({uid or 'Auto'})",
-                        "token": tok,
-                        "source": "env",
-                        "added_at": "ENV"
-                    })
 
         primary = self.get_primary_db()
         if primary:
@@ -810,15 +776,36 @@ class CourseVaultDB:
                         })
             except Exception:
                 pass
+
+        if config.SCANNER_TOKENS_RAW:
+            for idx, part in enumerate(config.SCANNER_TOKENS_RAW.replace("\n", ",").split(","), start=1):
+                p = part.strip()
+                if not p:
+                    continue
+                if ":" in p and not p.startswith("eyJ"):
+                    uid, tok = p.split(":", 1)
+                    uid, tok = uid.strip(), tok.strip()
+                else:
+                    uid, tok = f"env_{idx}", p
+                if tok and tok not in seen:
+                    seen.add(tok)
+                    tokens.append({
+                        "user_id": uid,
+                        "label": f"ENV Account #{idx}",
+                        "token": tok,
+                        "source": "env",
+                        "added_at": "Render ENV",
+                        "ts": 0
+                    })
         return tokens
 
     def get_scanner_token_by_uid(self, user_id):
         uid = str(user_id or "").strip()
         if not uid:
             return None
-        for t in self.get_scanner_tokens():
-            if str(t.get("user_id") or "").strip() == uid:
-                return t
+        for tk in self.get_scanner_tokens():
+            if str(tk.get("user_id") or "").strip() == uid:
+                return tk
         return None
 
     def upsert_scanner_token(self, user_id, token, label="Scanner Account"):
@@ -846,16 +833,15 @@ class CourseVaultDB:
         primary = self.get_primary_db()
         if not primary:
             return False
-        res = primary["db"].scanner_tokens.delete_one({"user_id": str(user_id).strip()})
+        res = primary["db"].scanner_tokens.delete_one({"user_id": str(user_id).strip()}).deleted_count > 0
         ram_cache.invalidate_prefix("cv_summary")
-        return res.deleted_count > 0
+        return res
 
-    def delete_tokens_by_uids(self, uids):
+    def clean_scanner_tokens(self, remove_uids):
         primary = self.get_primary_db()
-        clean_uids = [str(u).strip() for u in (uids or []) if str(u).strip()]
-        if not primary or not clean_uids:
+        if not primary or not remove_uids:
             return 0
-        res = primary["db"].scanner_tokens.delete_many({"user_id": {"$in": clean_uids}})
+        res = primary["db"].scanner_tokens.delete_many({"user_id": {"$in": [str(u) for u in remove_uids]}})
         ram_cache.invalidate_prefix("cv_summary")
         return res.deleted_count
 
@@ -876,21 +862,21 @@ class CourseVaultDB:
             return 1
 
     # =========================================================
-    # COURSES, SUBJECTS & TOPICS (SKIP VIDEO + QUALITY + DATE FILTER)
+    # COURSES, SUBJECTS & TOPICS (WITH SKIP-VIDEO & QUALITY)
     # =========================================================
     def upsert_course(self, course_obj):
         primary = self.get_primary_db()
         cid = str(course_obj.get("id") or course_obj.get("course_id") or "").strip()
         if not primary or not cid:
             return False
-        raw_logo = str(course_obj.get("exam_logo") or course_obj.get("course_thumbnail") or "").replace("\\/", "/").strip()
+        raw_logo = str(course_obj.get("exam_logo") or course_obj.get("course_thumbnail") or course_obj.get("thumbnailUrl") or "").replace("\\/", "/").strip()
         now_str = now_ist_str()
         now_ts = int(time.time())
 
         set_doc = {
             "course_id": cid,
             "id": cid,
-            "course_name": str(course_obj.get("course_name") or f"Batch #{cid}").strip(),
+            "course_name": str(course_obj.get("course_name") or course_obj.get("title") or f"Batch #{cid}").strip(),
             "exam_category": str(course_obj.get("exam_category") or "RWA PAID BATCH"),
             "source_logo": raw_logo,
             "test_series_id": str(course_obj.get("test_series_id") or ""),
@@ -904,8 +890,9 @@ class CourseVaultDB:
             "playback_mode": "vault_first",
             "upload_mode": "both",
             "priority": "normal",
-            "preferred_quality": "best",
-            "min_date": "",
+            "preferred_quality": "auto",
+            "skip_video": False,
+            "auto_scan_enabled": True,
             "tg_channel_id": "",
             "tg_channel_link": "",
             "first_saved_at": now_str
@@ -925,7 +912,7 @@ class CourseVaultDB:
     def update_course_settings(
         self, course_id, tg_channel_id=None, tg_channel_link=None,
         upload_mode=None, priority=None, playback_mode=None,
-        preferred_quality=None, min_date=None
+        preferred_quality=None, skip_video=None, auto_scan_enabled=None
     ):
         primary = self.get_primary_db()
         cid = str(course_id or "").strip()
@@ -942,12 +929,16 @@ class CourseVaultDB:
             upd["priority"] = priority
         if playback_mode in ("vault_first", "hls_live"):
             upd["playback_mode"] = playback_mode
-        if preferred_quality in ("best", "1080p", "720p", "480p", "360p"):
+        if preferred_quality in ("auto", "1080p", "720p", "480p", "360p"):
             upd["preferred_quality"] = preferred_quality
-        if min_date is not None:
-            upd["min_date"] = str(min_date).strip()[:10]
+        if skip_video is not None:
+            upd["skip_video"] = bool(skip_video)
+        if auto_scan_enabled is not None:
+            upd["auto_scan_enabled"] = bool(auto_scan_enabled)
 
         res = primary["db"].courses.update_one({"course_id": cid}, {"$set": upd})
+        if skip_video is not None:
+            self.apply_skip_video_to_existing_lectures(cid, skip_video=bool(skip_video))
         ram_cache.invalidate_prefix("cv_courses")
         ram_cache.invalidate_prefix("cv_summary")
         ram_cache.invalidate_prefix("cv_analytics")
@@ -1011,12 +1002,12 @@ class CourseVaultDB:
                         "total": 0, "ready": 0, "pending": 0, "failed": 0,
                         "yt_done": 0, "yt_pending": 0, "yt_failed": 0,
                         "tg_done": 0, "tg_pending": 0, "tg_failed": 0,
-                        "pdf_done": 0, "video_skipped": 0, "bytes": 0
+                        "pdf_done": 0, "skipped_vid": 0, "bytes": 0
                     })
                     st["total"] += 1
                     st["bytes"] += int(row.get("video_size_bytes") or 0)
                     if row.get("skip_video"):
-                        st["video_skipped"] += 1
+                        st["skipped_vid"] += 1
                     overall = row.get("status") or "pending"
                     if overall == "completed":
                         st["ready"] += 1
@@ -1058,7 +1049,7 @@ class CourseVaultDB:
             d["failed_lectures"] = st.get("failed", 0)
             d["completed_lectures"] = st.get("ready", 0)
             d["pdf_ready_lectures"] = st.get("pdf_done", 0)
-            d["video_skipped_lectures"] = st.get("video_skipped", 0)
+            d["skipped_video_lectures"] = st.get("skipped_vid", 0)
             d["storage_gb"] = round(st.get("bytes", 0) / (1024 ** 3), 2)
             d["yt_stats"] = {
                 "completed": yt_d,
@@ -1074,8 +1065,9 @@ class CourseVaultDB:
             }
             d["upload_mode"] = d.get("upload_mode") or "both"
             d["priority"] = d.get("priority") or "normal"
-            d["preferred_quality"] = d.get("preferred_quality") or "best"
-            d["min_date"] = d.get("min_date") or ""
+            d["preferred_quality"] = d.get("preferred_quality") or "auto"
+            d["skip_video"] = bool(d.get("skip_video", False))
+            d["auto_scan_enabled"] = d.get("auto_scan_enabled", True) is not False
             d["tg_channel_id"] = d.get("tg_channel_id") or ""
             d["tg_channel_link"] = d.get("tg_channel_link") or ""
             d["exam_logo"] = d.get("drive_thumb_url") or d.get("source_logo") or ""
@@ -1090,17 +1082,17 @@ class CourseVaultDB:
     def upsert_subject(self, course_id, sub_obj):
         primary = self.get_primary_db()
         cid = str(course_id or "").strip()
-        sid = str(sub_obj.get("subjectid") or sub_obj.get("subject_id") or "").strip()
+        sid = str(sub_obj.get("subjectid") or sub_obj.get("subject_id") or sub_obj.get("id") or "").strip()
         if not primary or not cid or not sid:
             return False
-        raw_logo = str(sub_obj.get("subject_logo") or "").replace("\\/", "/").strip()
+        raw_logo = str(sub_obj.get("subject_logo") or sub_obj.get("thumbnailUrl") or "").replace("\\/", "/").strip()
         now_str = now_ist_str()
 
         set_doc = {
             "course_id": cid,
             "subject_id": sid,
             "subjectid": sid,
-            "subject_name": str(sub_obj.get("subject_name") or sub_obj.get("subjectname") or f"Subject #{sid}").strip(),
+            "subject_name": str(sub_obj.get("subject_name") or sub_obj.get("subjectname") or sub_obj.get("title") or f"Subject #{sid}").strip(),
             "source_logo": raw_logo,
             "updated_at": now_str,
             "ts": int(time.time())
@@ -1126,34 +1118,42 @@ class CourseVaultDB:
         ram_cache.invalidate_prefix(f"cv_subjects:{cid}")
         return True
 
-    def _sync_skip_video_to_lectures(self, course_id, subject_id, topic_id="", skip_video=False):
-        """Propagates subject/topic skip_video toggle immediately to existing lectures in MongoDB."""
-        q = {"course_id": str(course_id), "subject_id": str(subject_id)}
+    def apply_skip_video_to_existing_lectures(self, course_id, subject_id="", topic_id="", skip_video=True):
+        """Syncs skip_video flag immediately on existing lectures (Structure + Thumb + PDF stay intact)."""
+        q = {"course_id": str(course_id).strip()}
+        if subject_id:
+            q["subject_id"] = str(subject_id).strip()
         if topic_id:
-            q["topic_id"] = str(topic_id)
-        now_str = now_ist_str()
+            q["topic_id"] = str(topic_id).strip()
 
+        updated = 0
         for entry in self.dbs:
             try:
                 for doc in entry["db"].lectures.find(q):
                     if doc.get("status") == "processing":
                         continue
-                    eff = self._effective_course_config(
-                        course_id, subject_id, str(doc.get("topic_id") or "")
-                    )
-                    effective_skip = bool(eff.get("skip_video", False))
-                    upd = {"skip_video": effective_skip, "updated_at": now_str}
-
-                    if effective_skip:
-                        any_miss, yt_miss, tg_miss = self._is_lecture_missing_assets(
-                            doc, course_id, subject_id,
-                            raw_thumb=str(doc.get("source_thumb") or ""),
-                            has_pdf1=bool(doc.get("has_pdf1")),
-                            has_pdf2=bool(doc.get("has_pdf2")),
-                            scan_target="both",
-                            topic_id=str(doc.get("topic_id") or "")
+                    upd = {"skip_video": bool(skip_video), "updated_at": now_ist_str()}
+                    if skip_video:
+                        # Check if thumbnail or PDFs are still missing
+                        has_p1 = bool(doc.get("has_pdf1"))
+                        has_p2 = bool(doc.get("has_pdf2"))
+                        raw_th = str(doc.get("source_thumb") or "")
+                        eff = self._effective_course_config(
+                            str(doc.get("course_id") or ""),
+                            str(doc.get("subject_id") or ""),
+                            str(doc.get("topic_id") or "")
                         )
-                        if not any_miss and doc.get("status") in ("pending", "failed"):
+                        mode = eff["upload_mode"]
+                        need_yt_assets = (mode in ("both", "only_yt")) and (
+                            (raw_th and not doc.get("drive_thumb_id"))
+                            or (has_p1 and not doc.get("drive_pdf1_id"))
+                            or (has_p2 and not doc.get("drive_pdf2_id"))
+                        )
+                        need_tg_assets = (mode in ("both", "only_tg")) and bool(eff["tg_channel_id"]) and (
+                            (has_p1 and not doc.get("tg_pdf1_msg_id"))
+                            or (has_p2 and not doc.get("tg_pdf2_msg_id"))
+                        )
+                        if not need_yt_assets and not need_tg_assets:
                             upd["status"] = "completed"
                             if not doc.get("yt_video_id"):
                                 upd["yt_status"] = "skipped"
@@ -1161,8 +1161,11 @@ class CourseVaultDB:
                                 upd["tg_status"] = "skipped"
                             upd["error_message"] = ""
                     entry["db"].lectures.update_one({"_id": doc["_id"]}, {"$set": upd})
+                    updated += 1
             except Exception:
                 continue
+        ram_cache.invalidate_prefix("cv_")
+        return updated
 
     def update_subject_settings(
         self, course_id, subject_id, tg_channel_id=None, tg_topic_id=None,
@@ -1181,12 +1184,12 @@ class CourseVaultDB:
             upd["tg_topic_index_msg_id"] = str(tg_topic_index_msg_id).strip()
         if skip_video is not None:
             upd["skip_video"] = bool(skip_video)
-
         res = primary["db"].subjects.update_one({"course_id": cid, "subject_id": sid}, {"$set": upd})
-        ram_cache.invalidate_prefix("cv_")
         if skip_video is not None:
-            self._sync_skip_video_to_lectures(cid, sid, skip_video=bool(skip_video))
-            ram_cache.invalidate_prefix("cv_")
+            self.apply_skip_video_to_existing_lectures(cid, subject_id=sid, skip_video=bool(skip_video))
+        ram_cache.invalidate_prefix(f"cv_subjects:{cid}")
+        ram_cache.invalidate_prefix("cv_summary")
+        ram_cache.invalidate_prefix("cv_courses")
         return res.matched_count > 0
 
     def get_course_subjects(self, course_id):
@@ -1211,7 +1214,7 @@ class CourseVaultDB:
         primary = self.get_primary_db()
         cid = str(course_id or "").strip()
         sid = str(subject_id or "").strip()
-        tid = str(top_obj.get("topicid") or top_obj.get("topic_id") or "").strip()
+        tid = str(top_obj.get("topicid") or top_obj.get("topic_id") or top_obj.get("id") or "").strip()
         if not primary or not cid or not sid or not tid:
             return False
         now_str = now_ist_str()
@@ -1220,11 +1223,14 @@ class CourseVaultDB:
             "subject_id": sid,
             "topic_id": tid,
             "topicid": tid,
-            "topic_name": str(top_obj.get("topic_name") or top_obj.get("topicname") or f"Topic #{tid}").strip(),
+            "topic_name": str(top_obj.get("topic_name") or top_obj.get("topicname") or top_obj.get("title") or f"Topic #{tid}").strip(),
             "updated_at": now_str,
             "ts": int(time.time())
         }
-        on_insert = {"skip_video": False, "first_saved_at": now_str}
+        on_insert = {
+            "skip_video": False,
+            "first_saved_at": now_str
+        }
         primary["db"].topics.update_one(
             {"course_id": cid, "subject_id": sid, "topic_id": tid},
             {"$set": set_doc, "$setOnInsert": on_insert},
@@ -1241,14 +1247,11 @@ class CourseVaultDB:
         upd = {"updated_at": now_ist_str()}
         if skip_video is not None:
             upd["skip_video"] = bool(skip_video)
-        res = primary["db"].topics.update_one(
-            {"course_id": cid, "subject_id": sid, "topic_id": tid},
-            {"$set": upd}
-        )
-        ram_cache.invalidate_prefix("cv_")
+        res = primary["db"].topics.update_one({"course_id": cid, "subject_id": sid, "topic_id": tid}, {"$set": upd})
         if skip_video is not None:
-            self._sync_skip_video_to_lectures(cid, sid, topic_id=tid, skip_video=bool(skip_video))
-            ram_cache.invalidate_prefix("cv_")
+            self.apply_skip_video_to_existing_lectures(cid, subject_id=sid, topic_id=tid, skip_video=bool(skip_video))
+        ram_cache.invalidate_prefix(f"cv_topics:{cid}:{sid}")
+        ram_cache.invalidate_prefix("cv_summary")
         return res.matched_count > 0
 
     def get_subject_topics(self, course_id, subject_id):
@@ -1267,7 +1270,7 @@ class CourseVaultDB:
         return docs
 
     # =========================================================
-    # LECTURES (DUAL/SEPARATE YT & TG SCAN + SKIP VIDEO + QUEUE)
+    # LECTURES (DUAL/SEPARATE YT & TG SCAN + SKIP-VIDEO + PRIORITY)
     # =========================================================
     def _effective_course_config(self, course_id, subject_id="", topic_id=""):
         settings = self.get_all_settings()
@@ -1275,9 +1278,7 @@ class CourseVaultDB:
         primary = self.get_primary_db()
         c_doc = primary["db"].courses.find_one({"course_id": str(course_id)}) if primary else None
         s_doc = primary["db"].subjects.find_one({"course_id": str(course_id), "subject_id": str(subject_id)}) if (primary and subject_id) else None
-        t_doc = primary["db"].topics.find_one({
-            "course_id": str(course_id), "subject_id": str(subject_id), "topic_id": str(topic_id)
-        }) if (primary and subject_id and topic_id) else None
+        t_doc = primary["db"].topics.find_one({"course_id": str(course_id), "subject_id": str(subject_id), "topic_id": str(topic_id)}) if (primary and subject_id and topic_id) else None
 
         global_mode = tg_core.get("global_upload_mode", "both")
         course_mode = (c_doc or {}).get("upload_mode") or global_mode
@@ -1288,7 +1289,11 @@ class CourseVaultDB:
         tg_topic_id = (s_doc or {}).get("tg_topic_id") or ""
         tg_topic_index_msg_id = (s_doc or {}).get("tg_topic_index_msg_id") or ""
         tg_channel_link = (c_doc or {}).get("tg_channel_link") or ""
-        skip_video = bool((s_doc or {}).get("skip_video", False)) or bool((t_doc or {}).get("skip_video", False))
+        skip_video = bool(
+            (c_doc or {}).get("skip_video")
+            or (s_doc or {}).get("skip_video")
+            or (t_doc or {}).get("skip_video")
+        )
         return {
             "upload_mode": course_mode,
             "tg_channel_id": str(tg_channel_id).strip(),
@@ -1297,28 +1302,26 @@ class CourseVaultDB:
             "tg_channel_link": str(tg_channel_link).strip(),
             "priority": (c_doc or {}).get("priority", "normal"),
             "playback_mode": (c_doc or {}).get("playback_mode", "vault_first"),
-            "preferred_quality": (c_doc or {}).get("preferred_quality", "best"),
-            "min_date": str((c_doc or {}).get("min_date") or "").strip(),
+            "preferred_quality": (c_doc or {}).get("preferred_quality", "auto"),
             "skip_video": skip_video
         }
 
     def _is_lecture_missing_assets(
-        self, doc, course_id, subject_id="", raw_thumb="",
-        has_pdf1=False, has_pdf2=False, scan_target="both", topic_id=""
+        self, doc, course_id, subject_id="", topic_id="", raw_thumb="",
+        has_pdf1=False, has_pdf2=False, scan_target="both"
     ):
         if not doc:
             return True, True, True
-        tid = str(topic_id or doc.get("topic_id") or "")
-        cfg = self._effective_course_config(course_id, subject_id, tid)
+        cfg = self._effective_course_config(course_id, subject_id, topic_id)
         mode = cfg["upload_mode"]
-        skip_vid = bool(cfg.get("skip_video", False))
+        skip_vid = bool(cfg.get("skip_video") or doc.get("skip_video"))
 
         check_yt = (scan_target in ("both", "only_yt")) and (mode in ("both", "only_yt"))
         check_tg = (scan_target in ("both", "only_tg")) and (mode in ("both", "only_tg")) and bool(cfg["tg_channel_id"])
 
         yt_missing = False
         if check_yt:
-            if not skip_vid and not str(doc.get("yt_video_id") or "").strip():
+            if (not skip_vid) and not str(doc.get("yt_video_id") or "").strip():
                 yt_missing = True
             if raw_thumb and not str(doc.get("drive_thumb_id") or "").strip():
                 yt_missing = True
@@ -1329,7 +1332,7 @@ class CourseVaultDB:
 
         tg_missing = False
         if check_tg:
-            if not skip_vid and not str(doc.get("tg_video_msg_id") or "").strip():
+            if (not skip_vid) and not str(doc.get("tg_video_msg_id") or "").strip():
                 tg_missing = True
             if has_pdf1 and not str(doc.get("tg_pdf1_msg_id") or "").strip():
                 tg_missing = True
@@ -1358,14 +1361,13 @@ class CourseVaultDB:
                 return {"ok": False, "storage_full": True, "reason": f"All Course DBs hit {config.MAX_COURSE_DB_SIZE_MB} MB limit!"}
             is_new = True
 
-        raw_thumb = str(lec_obj.get("thumbnail") or "").replace("\\/", "/").strip()
+        raw_thumb = str(lec_obj.get("thumbnail") or lec_obj.get("thumbnailUrl") or "").replace("\\/", "/").strip()
         pdf_cnt = int(lec_obj.get("pdfCount") or 0)
         has_pdf1 = pdf_cnt >= 1 or bool(str(lec_obj.get("pdf_link") or lec_obj.get("ypdf_link") or "").strip())
         has_pdf2 = pdf_cnt >= 2 or bool(str(lec_obj.get("pdf_link2") or "").strip())
-        now_str = now_ist_str()
-
         eff = self._effective_course_config(course_id, subject_id, topic_id)
-        skip_vid = bool(eff.get("skip_video", False))
+        skip_vid = bool(eff.get("skip_video"))
+        now_str = now_ist_str()
 
         set_fields = {
             "lecture_id": lid,
@@ -1394,8 +1396,7 @@ class CourseVaultDB:
                 set_fields["seq_code"] = str(seq_num).zfill(3)
 
             any_miss, yt_miss, tg_miss = self._is_lecture_missing_assets(
-                existing_doc, course_id, subject_id, raw_thumb, has_pdf1, has_pdf2,
-                scan_target=scan_target, topic_id=topic_id
+                existing_doc, course_id, subject_id, topic_id, raw_thumb, has_pdf1, has_pdf2, scan_target=scan_target
             )
             if existing_doc.get("status") != "processing" and any_miss:
                 set_fields["status"] = "pending"
@@ -1411,22 +1412,17 @@ class CourseVaultDB:
             set_fields["seq_index"] = seq_num
             set_fields["seq_code"] = str(seq_num).zfill(3)
 
-        # If skip_video is ON for this subject/topic, check whether thumb or PDFs still need upload
-        if skip_vid:
-            needs_yt_assets = (scan_target in ("both", "only_yt")) and (eff["upload_mode"] in ("both", "only_yt")) and (bool(raw_thumb) or has_pdf1 or has_pdf2)
-            needs_tg_assets = (scan_target in ("both", "only_tg")) and (eff["upload_mode"] in ("both", "only_tg")) and bool(eff["tg_channel_id"]) and (has_pdf1 or has_pdf2)
-            init_yt_st = "pending" if needs_yt_assets else "skipped"
-            init_tg_st = "pending" if needs_tg_assets else "skipped"
-            init_status = "pending" if (needs_yt_assets or needs_tg_assets) else "completed"
-        else:
-            init_yt_st = "pending" if scan_target in ("both", "only_yt") else "skipped"
-            init_tg_st = "pending" if scan_target in ("both", "only_tg") else "skipped"
-            init_status = "pending"
+        # If skip_video is ON and lecture has neither thumbnail nor PDF, save structure directly as completed (no wasted worker cycle)
+        needs_asset_upload = (not skip_vid) or bool(raw_thumb) or has_pdf1 or has_pdf2
+        init_status = "pending" if needs_asset_upload else "completed"
+        init_yt_st = ("pending" if scan_target in ("both", "only_yt") else "skipped") if needs_asset_upload else "skipped"
+        init_tg_st = ("pending" if scan_target in ("both", "only_tg") else "skipped") if needs_asset_upload else "skipped"
 
         on_insert = {
             "status": init_status,
             "yt_status": init_yt_st,
             "tg_status": init_tg_st,
+            "priority_boost": 0,
             "source_video_url": "",
             "source_pdf1_url": "",
             "source_pdf2_url": "",
@@ -1448,8 +1444,6 @@ class CourseVaultDB:
             "tg_video_link": "",
             "video_size_bytes": 0,
             "pdf_size_bytes": 0,
-            "manual_priority": False,
-            "priority_ts": 0,
             "error_message": "",
             "yt_error": "",
             "tg_error": "",
@@ -1471,7 +1465,7 @@ class CourseVaultDB:
         ram_cache.invalidate_prefix(f"cv_lec:{lid}")
         ram_cache.invalidate_prefix("cv_summary")
         ram_cache.invalidate_prefix("cv_courses")
-        return {"ok": True, "is_new": is_new, "requeued": requeued, "skip_video": skip_vid, "shard": target_shard["label"]}
+        return {"ok": True, "is_new": is_new, "requeued": requeued, "shard": target_shard["label"]}
 
     def recheck_scope(self, course_id="", subject_id="", topic_id="", lecture_id="", force_all=False, target="both"):
         q = {}
@@ -1489,17 +1483,15 @@ class CourseVaultDB:
             ors = [{"status": {"$in": ["failed", "processing"]}}]
             if target in ("both", "yt"):
                 ors.extend([
-                    {"skip_video": {"$ne": True}, "yt_video_id": {"$in": ["", None]}},
-                    {"source_thumb": {"$nin": ["", None]}, "drive_thumb_id": {"$in": ["", None]}},
-                    {"has_pdf1": True, "drive_pdf1_id": {"$in": ["", None]}},
-                    {"has_pdf2": True, "drive_pdf2_id": {"$in": ["", None]}},
+                    {"yt_video_id": {"$in": ["", None]}, "skip_video": {"$ne": True}},
+                    {"drive_thumb_id": {"$in": ["", None]}, "source_thumb": {"$ne": ""}},
+                    {"drive_pdf1_id": {"$in": ["", None]}, "has_pdf1": True},
                     {"yt_status": {"$in": ["failed", "pending"]}}
                 ])
             if target in ("both", "tg"):
                 ors.extend([
-                    {"skip_video": {"$ne": True}, "tg_video_msg_id": {"$in": ["", None]}},
-                    {"has_pdf1": True, "tg_pdf1_msg_id": {"$in": ["", None]}},
-                    {"has_pdf2": True, "tg_pdf2_msg_id": {"$in": ["", None]}},
+                    {"tg_video_msg_id": {"$in": ["", None]}, "skip_video": {"$ne": True}},
+                    {"tg_pdf1_msg_id": {"$in": ["", None]}, "has_pdf1": True},
                     {"tg_status": {"$in": ["failed", "pending"]}}
                 ])
             q["$or"] = ors
@@ -1527,50 +1519,54 @@ class CourseVaultDB:
         ram_cache.invalidate_prefix("cv_")
         return count
 
-    def get_queue_items(self, limit=40):
-        """Live Queue Manager: returns processing, next pending & recent failed lectures."""
+    # =========================================================
+    # LIVE QUEUE MANAGER (VIEW / BOOST PRIORITY / SKIP)
+    # =========================================================
+    def get_queue_items(self, status_filter="pending", course_id="", limit=80):
+        q = {}
+        if status_filter in ("pending", "processing", "failed"):
+            q["status"] = status_filter
+        else:
+            q["status"] = {"$in": ["processing", "pending", "failed"]}
+        if course_id:
+            q["course_id"] = str(course_id).strip()
+
         items = []
         proj = {
             "lecture_id": 1, "course_id": 1, "course_name": 1,
-            "subject_name": 1, "topic_name": 1, "title": 1,
-            "status": 1, "yt_status": 1, "tg_status": 1,
-            "skip_video": 1, "manual_priority": 1, "priority_ts": 1,
-            "seq_index": 1, "seq_code": 1, "error_message": 1,
+            "subject_id": 1, "subject_name": 1, "topic_id": 1, "topic_name": 1,
+            "title": 1, "seq_code": 1, "seq_index": 1, "status": 1,
+            "yt_status": 1, "tg_status": 1, "skip_video": 1,
+            "has_pdf1": 1, "has_pdf2": 1, "priority_boost": 1,
+            "error_message": 1, "yt_error": 1, "tg_error": 1,
             "retry_count": 1, "updated_at": 1, "ts": 1
         }
         for entry in self.dbs:
             try:
-                for st_filter, lim in (("processing", 5), ("pending", limit), ("failed", 15)):
-                    cursor = entry["db"].lectures.find({"status": st_filter}, proj).sort([
-                        ("manual_priority", DESCENDING),
-                        ("priority_ts", DESCENDING),
-                        ("seq_index", 1),
-                        ("ts", 1)
-                    ]).limit(lim)
-                    for d in cursor:
-                        items.append(_clean_doc(d))
+                cursor = entry["db"].lectures.find(q, proj).sort([("priority_boost", -1), ("seq_index", 1), ("ts", 1)]).limit(int(limit))
+                for d in cursor:
+                    items.append(_clean_doc(d))
             except Exception:
                 continue
 
         status_rank = {"processing": 0, "pending": 1, "failed": 2}
         items.sort(key=lambda x: (
             status_rank.get(x.get("status"), 3),
-            0 if x.get("manual_priority") else 1,
-            -int(x.get("priority_ts") or 0),
-            int(x.get("seq_index") or 999999)
+            -int(x.get("priority_boost") or 0),
+            int(x.get("seq_index") or 999999),
+            int(x.get("ts") or 0)
         ))
-        return items[:limit]
+        return items[:int(limit)]
 
-    def prioritize_lecture(self, lecture_id):
+    def boost_lecture_priority(self, lecture_id):
         lid = str(lecture_id or "").strip()
         shard = self._find_lecture_shard(lid)
         if not shard:
             return False
-        shard["db"].lectures.update_one(
+        res = shard["db"].lectures.update_one(
             {"lecture_id": lid},
             {"$set": {
-                "manual_priority": True,
-                "priority_ts": int(time.time()),
+                "priority_boost": int(time.time()),
                 "status": "pending",
                 "next_retry_ts": 0,
                 "error_message": "",
@@ -1578,26 +1574,29 @@ class CourseVaultDB:
             }}
         )
         ram_cache.invalidate_prefix("cv_")
-        return True
+        return res.matched_count > 0
 
-    def remove_queue_lecture(self, lecture_id):
+    def skip_queue_item(self, lecture_id, delete_doc=False):
         lid = str(lecture_id or "").strip()
         shard = self._find_lecture_shard(lid)
         if not shard:
             return False
-        shard["db"].lectures.update_one(
+        if delete_doc:
+            res = shard["db"].lectures.delete_one({"lecture_id": lid})
+            ram_cache.invalidate_prefix("cv_")
+            return res.deleted_count > 0
+        res = shard["db"].lectures.update_one(
             {"lecture_id": lid},
             {"$set": {
                 "status": "completed",
                 "yt_status": "skipped",
                 "tg_status": "skipped",
-                "manual_priority": False,
-                "error_message": "Skipped from Queue by Admin",
+                "error_message": "Skipped by Admin",
                 "updated_at": now_ist_str()
             }}
         )
         ram_cache.invalidate_prefix("cv_")
-        return True
+        return res.matched_count > 0
 
     def claim_next_lecture_one_by_one(self):
         settings = self.get_all_settings()
@@ -1625,15 +1624,9 @@ class CourseVaultDB:
             "$or": [{"next_retry_ts": {"$exists": False}}, {"next_retry_ts": {"$lte": now_ts}}]
         }
         if yt_on and not tg_on:
-            base_q["$and"] = [{"$or": [
-                {"yt_status": {"$in": ["pending", "failed", None]}},
-                {"skip_video": {"$ne": True}, "yt_video_id": {"$in": ["", None]}}
-            ]}]
+            base_q["$and"] = [{"$or": [{"yt_status": {"$in": ["pending", "failed", None]}}, {"yt_video_id": {"$in": ["", None]}}]}]
         elif tg_on and not yt_on:
-            base_q["$and"] = [{"$or": [
-                {"tg_status": {"$in": ["pending", "failed", None]}},
-                {"skip_video": {"$ne": True}, "tg_video_msg_id": {"$in": ["", None]}}
-            ]}]
+            base_q["$and"] = [{"$or": [{"tg_status": {"$in": ["pending", "failed", None]}}, {"tg_video_msg_id": {"$in": ["", None]}}]}]
 
         primary = self.get_primary_db()
         high_cids = []
@@ -1643,10 +1636,10 @@ class CourseVaultDB:
             except Exception:
                 pass
 
-        # 1. Manually prioritized lectures first, 2. High-priority courses, 3. Normal queue
-        q_manual = dict(base_q)
-        q_manual["manual_priority"] = True
-        queries = [q_manual]
+        # 1. Manual Top-Priority Boosted lectures first, 2. High-Priority Courses, 3. Normal FIFO
+        q_boost = dict(base_q)
+        q_boost["priority_boost"] = {"$gt": 0}
+        queries = [q_boost]
         if high_cids:
             q_hi = dict(base_q)
             q_hi["course_id"] = {"$in": high_cids}
@@ -1659,7 +1652,7 @@ class CourseVaultDB:
                     doc = entry["db"].lectures.find_one_and_update(
                         q,
                         {"$set": {"status": "processing", "updated_at": now_ist_str()}},
-                        sort=[("manual_priority", DESCENDING), ("priority_ts", DESCENDING), ("seq_index", 1), ("ts", 1)],
+                        sort=[("priority_boost", -1), ("seq_index", 1), ("ts", 1)],
                         return_document=True
                     )
                     if doc:
@@ -1672,8 +1665,8 @@ class CourseVaultDB:
                         c["effective_tg_topic_id"] = eff["tg_topic_id"]
                         c["effective_tg_topic_index_msg_id"] = eff["tg_topic_index_msg_id"]
                         c["effective_tg_channel_link"] = eff["tg_channel_link"]
-                        c["effective_skip_video"] = bool(eff.get("skip_video", False)) or bool(c.get("skip_video", False))
-                        c["effective_preferred_quality"] = eff.get("preferred_quality", "best")
+                        c["skip_video"] = bool(eff["skip_video"] or c.get("skip_video"))
+                        c["preferred_quality"] = eff["preferred_quality"]
                         ram_cache.invalidate_prefix("cv_summary")
                         return c
                 except Exception:
@@ -1720,7 +1713,7 @@ class CourseVaultDB:
 
         upd = {
             "status": final_status,
-            "manual_priority": False,
+            "priority_boost": 0,
             "error_message": "" if ok else str(error_message or "Upload/Download failed")[:220],
             "retry_count": retry_count,
             "next_retry_ts": next_retry_ts,
@@ -1730,16 +1723,20 @@ class CourseVaultDB:
             upd["yt_status"] = yt_status
         elif final_yt_id:
             upd["yt_status"] = "completed"
+        elif ok and eff.get("skip_video"):
+            upd["yt_status"] = "skipped"
 
         if tg_status in ("completed", "pending", "failed", "skipped"):
             upd["tg_status"] = tg_status
         elif final_tg_vid:
             upd["tg_status"] = "completed"
+        elif ok and eff.get("skip_video"):
+            upd["tg_status"] = "skipped"
 
         if yt_error is not None:
-            upd["yt_error"] = "" if upd.get("yt_status") == "completed" else str(yt_error)[:180]
+            upd["yt_error"] = "" if upd.get("yt_status") in ("completed", "skipped") else str(yt_error)[:180]
         if tg_error is not None:
-            upd["tg_error"] = "" if upd.get("tg_status") == "completed" else str(tg_error)[:180]
+            upd["tg_error"] = "" if upd.get("tg_status") in ("completed", "skipped") else str(tg_error)[:180]
 
         if yt_video_id:
             upd["yt_video_id"] = str(yt_video_id).strip()
@@ -1801,6 +1798,7 @@ class CourseVaultDB:
         c["thumbnail"] = c.get("drive_thumb_url") or c.get("source_thumb") or ""
         c["drive_pdf1_url"] = f"https://drive.google.com/file/d/{c['drive_pdf1_id']}/preview" if c.get("drive_pdf1_id") else ""
         c["drive_pdf2_url"] = f"https://drive.google.com/file/d/{c['drive_pdf2_id']}/preview" if c.get("drive_pdf2_id") else ""
+        c["skip_video"] = bool(c.get("skip_video", False))
         if not include_admin_tg:
             for k in (
                 "tg_channel_id", "tg_topic_id", "tg_video_msg_id", "tg_pdf1_msg_id",
@@ -2097,11 +2095,11 @@ class CourseVaultDB:
                 l_cnt = db.lectures.count_documents({})
                 y_cnt = db.lectures.count_documents({"yt_video_id": {"$ne": ""}})
                 y_fail = db.lectures.count_documents({"yt_status": "failed"})
-                y_pend = db.lectures.count_documents({"skip_video": {"$ne": True}, "yt_video_id": {"$in": ["", None]}, "yt_status": {"$nin": ["failed", "skipped"]}})
+                y_pend = db.lectures.count_documents({"yt_video_id": {"$in": ["", None]}, "yt_status": {"$nin": ["failed", "skipped"]}})
 
                 t_vid = db.lectures.count_documents({"tg_video_msg_id": {"$ne": ""}})
                 t_fail = db.lectures.count_documents({"tg_status": "failed"})
-                t_pend = db.lectures.count_documents({"skip_video": {"$ne": True}, "tg_video_msg_id": {"$in": ["", None]}, "tg_status": {"$nin": ["failed", "skipped"]}})
+                t_pend = db.lectures.count_documents({"tg_video_msg_id": {"$in": ["", None]}, "tg_status": {"$nin": ["failed", "skipped"]}})
                 t_pdf = db.lectures.count_documents({"$or": [{"tg_pdf1_msg_id": {"$ne": ""}}, {"tg_pdf2_msg_id": {"$ne": ""}}]})
 
                 p_cnt = db.lectures.count_documents({"$or": [{"drive_pdf1_id": {"$ne": ""}}, {"drive_pdf2_id": {"$ne": ""}}]})
