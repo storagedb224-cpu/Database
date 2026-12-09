@@ -770,6 +770,7 @@ class CourseVaultDB:
                             "user_id": str(d.get("user_id") or ""),
                             "label": d.get("label") or "Scanner Account",
                             "token": tok,
+                            "cookies": str(d.get("cookies") or ""),
                             "source": "db",
                             "added_at": d.get("added_at", ""),
                             "ts": int(d.get("ts") or 0)
@@ -808,22 +809,25 @@ class CourseVaultDB:
                 return tk
         return None
 
-    def upsert_scanner_token(self, user_id, token, label="Scanner Account"):
+    def upsert_scanner_token(self, user_id, token, label="Scanner Account", cookies=""):
         primary = self.get_primary_db()
         uid = str(user_id or "").strip()
         tok = str(token or "").strip()
         if not primary or not uid or not tok:
             return False
+        set_doc = {
+            "user_id": uid,
+            "token": tok,
+            "label": str(label or "Scanner Account"),
+            "active": True,
+            "added_at": now_ist_str(),
+            "ts": int(time.time())
+        }
+        if cookies:
+            set_doc["cookies"] = str(cookies).strip()
         primary["db"].scanner_tokens.update_one(
             {"user_id": uid},
-            {"$set": {
-                "user_id": uid,
-                "token": tok,
-                "label": str(label or "Scanner Account"),
-                "active": True,
-                "added_at": now_ist_str(),
-                "ts": int(time.time())
-            }},
+            {"$set": set_doc},
             upsert=True
         )
         ram_cache.invalidate_prefix("cv_summary")
