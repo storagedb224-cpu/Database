@@ -83,6 +83,21 @@
             border: 1px solid #bae6fd;
         }
         .chip:hover { background: #bae6fd; }
+        .sub-tab {
+            padding: 7px 12px;
+            border-radius: 10px;
+            font-size: 11px;
+            font-weight: 900;
+            cursor: pointer;
+            border: 0;
+            background: #e0f2fe;
+            color: #0369a1;
+            transition: all 0.15s;
+        }
+        .sub-tab.active {
+            background: #2563eb;
+            color: #ffffff;
+        }
     </style>
 </head>
 <body class="p-3 sm:p-5">
@@ -96,7 +111,7 @@
             <div>
                 <span class="px-3 py-1 rounded-full bg-sky-100 text-sky-900 text-[10px] font-black uppercase">RWA v1 + YT + Telegram Pro Vault</span>
                 <h1 class="text-2xl font-black mt-2">RWA COURSE VAULT PRO</h1>
-                <p class="text-xs font-bold opacity-70 mt-1">Separate YT/TG Controls • Nightly Scan Switch • Video Skip • Queue</p>
+                <p class="text-xs font-bold opacity-70 mt-1">Separate YT/TG Controls • Nightly Toggle • Skip Video • Queue Manager</p>
             </div>
             <div class="text-left space-y-2">
                 <label class="text-xs font-extrabold opacity-80">Course Vault Render URL</label>
@@ -119,6 +134,7 @@
                 <div id="cvTopMeta" class="text-[11px] font-bold opacity-70 mt-0.5">Updated: --</div>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
+                <button id="btnQuickNightly" onclick="quickToggleNightlyScan()" class="px-3 py-2 rounded-xl bg-emerald-600 text-white font-black text-xs border-0 cursor-pointer">🌙 Nightly: ON</button>
                 <button onclick="stopCourseScan()" class="px-3 py-2 rounded-xl bg-rose-600 text-white font-black text-xs border-0 cursor-pointer">⏹ Stop Scan</button>
                 <button onclick="clearAllQueue()" class="px-3 py-2 rounded-xl bg-orange-600 text-white font-black text-xs border-0 cursor-pointer">🧹 Clear Queue</button>
                 <button onclick="retryAllFailedQueue('')" class="px-3 py-2 rounded-xl bg-amber-500 text-white font-black text-xs border-0 cursor-pointer">🔄 Retry Failed</button>
@@ -132,7 +148,7 @@
         <div class="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">
             <button id="ftab_dashboard" onclick="openFeatureFolder('dashboard')" class="folder-tab active"><span>📊</span><span>Stats &amp; Live</span></button>
             <button id="ftab_analytics" onclick="openFeatureFolder('analytics')" class="folder-tab"><span>📈</span><span>Quota &amp; Storage</span></button>
-            <button id="ftab_courses" onclick="openFeatureFolder('courses')" class="folder-tab"><span>🎓</span><span>Courses &amp; Skip</span></button>
+            <button id="ftab_courses" onclick="openFeatureFolder('courses')" class="folder-tab"><span>🎓</span><span>Courses &amp; Mirror</span></button>
             <button id="ftab_scanner" onclick="openFeatureFolder('scanner')" class="folder-tab"><span>🔑</span><span>Token &amp; Scan</span></button>
             <button id="ftab_queue" onclick="openFeatureFolder('queue')" class="folder-tab"><span>📋</span><span>Live Queue</span></button>
             <button id="ftab_telegram" onclick="openFeatureFolder('telegram')" class="folder-tab"><span>🤖</span><span>TG &amp; Multi-Bot</span></button>
@@ -142,7 +158,7 @@
         </div>
 
         <!-- =========================================================
-             FOLDER 1: STATS, SEPARATE YT/TG ENGINE SWITCHES, NIGHTLY SCAN & LIVE LOGS
+             FOLDER 1: STATS, SEPARATE YT/TG ENGINE SWITCHES & LIVE LOGS
              ========================================================= -->
         <section id="folder_dashboard" class="folder-pane space-y-4">
             <!-- SEPARATE YOUTUBE & TELEGRAM PROGRESS + MANUAL ENGINE SWITCHES -->
@@ -192,38 +208,6 @@
                 </div>
             </div>
 
-            <!-- NIGHTLY AUTO-SCAN ON/OFF & SCHEDULE BAR -->
-            <div class="glass rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 border-2 border-indigo-200">
-                <div class="flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-800 text-xl flex items-center justify-center font-black shrink-0">🌙</div>
-                    <div>
-                        <div class="flex items-center gap-2 flex-wrap">
-                            <h3 class="font-black text-sm text-indigo-950">Nightly Auto-Scan Scheduler</h3>
-                            <span id="nightlyStatusBadge" class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">🟢 ON</span>
-                        </div>
-                        <p id="nightlySubInfo" class="text-[11px] font-bold opacity-70">Roz raat automatic naye classes check &amp; queue karta hai</p>
-                    </div>
-                </div>
-                <div class="flex items-center gap-2 flex-wrap text-xs">
-                    <select id="dashNightlyHour" class="inp w-auto py-1.5 text-xs" title="Scan Hour (IST)">
-                        <option value="0">12:00 AM IST</option>
-                        <option value="1">01:00 AM IST</option>
-                        <option value="2">02:00 AM IST</option>
-                        <option value="3">03:00 AM IST</option>
-                        <option value="21">09:00 PM IST</option>
-                        <option value="22">10:00 PM IST</option>
-                        <option value="23" selected>11:00 PM IST</option>
-                    </select>
-                    <select id="dashNightlyTarget" class="inp w-auto py-1.5 text-xs" title="Nightly Scan Target">
-                        <option value="both">Target: Both (YT+TG)</option>
-                        <option value="only_yt">Target: Only YT</option>
-                        <option value="only_tg">Target: Only TG</option>
-                    </select>
-                    <button onclick="saveNightlyControlFromDash()" class="px-3 py-2 rounded-xl bg-indigo-600 text-white font-black text-xs border-0 cursor-pointer">💾 Update Time</button>
-                    <button id="btnToggleNightly" onclick="toggleNightlyScan()" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white font-black text-xs border-0 cursor-pointer">⏸ Band Karein (OFF)</button>
-                </div>
-            </div>
-
             <!-- TERMUX WORKER + SCANNER + LIVE LOGS -->
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <div class="glass rounded-2xl p-5 space-y-3">
@@ -243,6 +227,10 @@
                     <div id="dashQuotaBanner" class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-black text-amber-900">
                         ⏰ YT Quota Renew: --
                     </div>
+                    <div id="dashNightlyBanner" class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-[11px] font-black text-indigo-900 flex justify-between items-center gap-2">
+                        <span id="dashNightlyText">🌙 Nightly Auto-Scan: --</span>
+                        <button onclick="quickToggleNightlyScan()" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black border-0 cursor-pointer">Toggle</button>
+                    </div>
                     <div class="flex gap-2">
                         <button onclick="quickWorkerState('PAUSED')" class="flex-1 py-1.5 rounded-xl bg-amber-500 text-white font-black text-[11px] border-0 cursor-pointer">⏸ Pause All</button>
                         <button onclick="quickWorkerState('RUNNING')" class="flex-1 py-1.5 rounded-xl bg-emerald-600 text-white font-black text-[11px] border-0 cursor-pointer">▶️ Resume All</button>
@@ -254,10 +242,10 @@
                     <div class="flex flex-wrap justify-between items-center gap-2">
                         <div>
                             <div class="flex items-center gap-2">
-                                <h3 class="font-black text-sm">🤖 Course Dual-Scanner (Manual YT / TG / Both)</h3>
+                                <h3 class="font-black text-sm">🤖 Course Dual-Scanner (New Server v1 • YT / TG / Both)</h3>
                                 <span id="cvScanPill" class="px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-black">IDLE</span>
                             </div>
-                            <p class="text-[11px] font-bold opacity-65">Dono saath ya sirf YT / sirf TG alag-alag scan start kar sakte hain</p>
+                            <p class="text-[11px] font-bold opacity-65">Aap dono saath ya sirf YT / sirf TG alag-alag scan start kar sakte hain</p>
                         </div>
                         <div class="flex gap-1.5 flex-wrap">
                             <button onclick="startCourseScan('', 'both')" class="btn-p px-3 py-2 text-xs">🚀 Scan Both</button>
@@ -274,7 +262,7 @@
                         <div id="cvScanBar" class="h-full bg-gradient-to-r from-blue-600 to-indigo-600 transition-all" style="width:0%"></div>
                     </div>
                     <div id="cvScanStatsRow" class="text-[11px] font-bold opacity-75">Batches: 0/0 • New: 0 • Missing Re-queued: 0 • Skipped: 0</div>
-                    <div id="cvScanLogs" class="text-[11px] font-mono bg-slate-900 text-emerald-300 p-3 rounded-xl max-h-36 overflow-y-auto space-y-0.5">
+                    <div id="cvScanLogs" class="text-[11px] font-mono bg-slate-900 text-emerald-300 p-3 rounded-xl max-h-40 overflow-y-auto space-y-0.5">
                         <div class="opacity-60">Live scanner logs yahan dikhenge...</div>
                     </div>
                 </div>
@@ -328,7 +316,7 @@
         </section>
 
         <!-- =========================================================
-             FOLDER 3: COURSES, SUBJECT/TOPIC VIDEO SKIP & WEBSITE MIRROR
+             FOLDER 3: COURSES, SUBJECT/CHAPTER SKIP-VIDEO & WEBSITE MIRROR
              ========================================================= -->
         <section id="folder_courses" class="folder-pane hidden space-y-4">
             <div class="glass rounded-2xl p-5 space-y-4">
@@ -355,161 +343,146 @@
         </section>
 
         <!-- =========================================================
-             FOLDER 4: RWA v1 TOKEN / PASSWORD / OTP LOGIN & SAVED TOKENS LIST
+             FOLDER 4: RWA v1 LOGIN, SAVED TOKEN CARDS, NIGHTLY SCAN & MANUAL SCANNER
              ========================================================= -->
         <section id="folder_scanner" class="folder-pane hidden space-y-4">
-            <!-- ADD / LOGIN NEW RWA v1 ACCOUNT -->
+
+            <!-- NIGHTLY AUTO-SCAN ON/OFF & SCHEDULE CONTROL -->
             <div class="glass rounded-2xl p-5 space-y-4">
                 <div class="flex flex-wrap justify-between items-center gap-2 border-b border-sky-200 pb-3">
                     <div>
-                        <h3 class="font-black text-base">🔑 Add RWA v1 Account (Password / OTP / Direct Bearer Token)</h3>
-                        <p class="text-[11px] font-bold opacity-65">Ek baar login ya token save karein — niche Saved Tokens list me hamesha dikhega aur 1-click me courses load honge</p>
+                        <h3 class="font-black text-base">🌙 Nightly Auto-Scan Schedule (ON / OFF Control)</h3>
+                        <p class="text-[11px] font-bold opacity-65">Raat ka automatic course scan kabhi bhi chalu/band karein, IST time aur target badlein</p>
+                    </div>
+                    <div class="flex gap-2 flex-wrap">
+                        <button onclick="saveSettingsSection('nightly_scan')" class="btn-p px-4 py-2 text-xs">💾 Save</button>
+                        <button onclick="discardSettingsSection('nightly_scan')" class="px-3 py-2 rounded-xl bg-slate-200 text-slate-800 font-black text-xs border-0 cursor-pointer">↩️ Unsave</button>
+                        <button onclick="resetSettingsSection('nightly_scan')" class="px-3 py-2 rounded-xl bg-rose-100 text-rose-700 font-black text-xs border-0 cursor-pointer">♻️ Reset Default</button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div class="switch-row border-indigo-200 bg-indigo-50/50">
+                        <span class="text-xs font-black text-indigo-900">🌙 Enable Automatic Nightly Course Scan</span>
+                        <input id="set_ns_enabled" type="checkbox" class="w-5 h-5 accent-indigo-600">
+                    </div>
+                    <div class="switch-row border-amber-200 bg-amber-50/50">
+                        <span class="text-xs font-black text-amber-900">🔔 Send Telegram Alert When Token Expires (401)</span>
+                        <input id="set_ns_alert" type="checkbox" class="w-5 h-5 accent-amber-600">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                        <label class="font-extrabold opacity-75">Auto-Scan Hour (IST 0–23, Default: 23 = 11 PM)</label>
+                        <input id="set_ns_hour" type="number" min="0" max="23" class="inp mt-1">
+                    </div>
+                    <div>
+                        <label class="font-extrabold opacity-75">Nightly Scan Target</label>
+                        <select id="set_ns_target" class="inp mt-1">
+                            <option value="both">Both (YT + TG)</option>
+                            <option value="only_yt">Only YouTube + Drive</option>
+                            <option value="only_tg">Only Telegram</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="font-extrabold opacity-75">Last Auto-Scan Run Date</label>
+                        <input id="set_ns_last_run" type="text" class="inp mt-1 bg-slate-100" readonly>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ADD ACCOUNT / LOGIN (3-TAB: BEARER TOKEN + PASSWORD LOGIN + OTP LOGIN) -->
+            <div class="glass rounded-2xl p-5 space-y-4">
+                <div class="flex flex-wrap justify-between items-center gap-2 border-b border-sky-200 pb-3">
+                    <div>
+                        <h3 class="font-black text-base">🔑 Add RWA v1 Account (Token / Password / OTP)</h3>
+                        <p class="text-[11px] font-bold opacity-65">Ek baar add karne ke baad token niche Saved Accounts list me hamesha dikhega — dobara paste karne ki zaroorat nahi!</p>
+                    </div>
+                    <div class="flex gap-1.5 flex-wrap">
+                        <button onclick="syncCloudDbTokens()" class="px-3 py-2 rounded-xl bg-indigo-600 text-white font-black text-xs border-0 cursor-pointer">☁️ Sync Cloud Tokens</button>
+                        <button onclick="cleanExpiredTokens()" class="px-3 py-2 rounded-xl bg-rose-600 text-white font-black text-xs border-0 cursor-pointer">🧹 Clean Expired</button>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex gap-1.5 flex-wrap">
+                        <button id="authTab_token" onclick="switchAuthAddTab('token')" class="sub-tab active">🔑 Bearer Token</button>
+                        <button id="authTab_pass" onclick="switchAuthAddTab('pass')" class="sub-tab">📱 Password Login</button>
+                        <button id="authTab_otp" onclick="switchAuthAddTab('otp')" class="sub-tab">📲 OTP Login</button>
                     </div>
                     <span id="tkVerifyStatus" class="hidden px-3 py-1 rounded-full text-xs font-black"></span>
                 </div>
 
-                <!-- 3 LOGIN MODE TABS -->
-                <div class="flex gap-2 flex-wrap">
-                    <button id="authTabBtn_pass" onclick="switchAuthTab('pass')" class="px-3.5 py-2 rounded-xl bg-blue-600 text-white font-black text-xs border-0 cursor-pointer">📱 Phone / Email + Password</button>
-                    <button id="authTabBtn_otp" onclick="switchAuthTab('otp')" class="px-3.5 py-2 rounded-xl bg-sky-100 text-sky-900 font-black text-xs border-0 cursor-pointer">📲 Mobile OTP Login</button>
-                    <button id="authTabBtn_tok" onclick="switchAuthTab('tok')" class="px-3.5 py-2 rounded-xl bg-sky-100 text-sky-900 font-black text-xs border-0 cursor-pointer">🔑 Direct Bearer JWT</button>
+                <!-- MODE 1: DIRECT BEARER TOKEN -->
+                <div id="authPane_token" class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <input id="tkVal" type="text" placeholder="Paste New RWA v1 Bearer JWT Token (eyJ...)..." class="inp sm:col-span-3 font-mono">
+                    <button id="btnVerifyToken" onclick="verifyAndLoadTokenCourses()" class="btn-p py-2.5 text-xs">🔍 Verify &amp; Save</button>
                 </div>
 
-                <!-- TAB 1: PASSWORD LOGIN -->
-                <div id="authPane_pass" class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                    <div class="sm:col-span-4">
-                        <label class="text-[11px] font-extrabold opacity-75">Phone Number or Email</label>
-                        <input id="loginPassIdent" type="text" placeholder="9876543210 or email@..." class="inp mt-1">
-                    </div>
-                    <div class="sm:col-span-3">
-                        <label class="text-[11px] font-extrabold opacity-75">Password</label>
-                        <input id="loginPassSecret" type="password" placeholder="RWA Password" class="inp mt-1" onkeydown="if(event.key==='Enter') loginWithPasswordAdmin()">
-                    </div>
-                    <div class="sm:col-span-3">
-                        <label class="text-[11px] font-extrabold opacity-75">Custom Label (Optional)</label>
-                        <input id="loginPassLabel" type="text" placeholder="e.g. Main Paid Account" class="inp mt-1">
-                    </div>
-                    <div class="sm:col-span-2">
-                        <button id="btnLoginPass" onclick="loginWithPasswordAdmin()" class="btn-p w-full py-2.5 text-xs">🔓 Login &amp; Save</button>
-                    </div>
+                <!-- MODE 2: PASSWORD LOGIN -->
+                <div id="authPane_pass" class="hidden grid grid-cols-1 sm:grid-cols-5 gap-2">
+                    <input id="pwIdent" type="text" placeholder="Phone Number / Email" class="inp sm:col-span-2">
+                    <input id="pwPass" type="password" placeholder="RWA Password" class="inp sm:col-span-2" onkeydown="if(event.key==='Enter') loginWithV1Password()">
+                    <button id="btnPwLogin" onclick="loginWithV1Password()" class="btn-p py-2.5 text-xs">🔓 Login &amp; Save</button>
                 </div>
 
-                <!-- TAB 2: OTP LOGIN -->
+                <!-- MODE 3: OTP LOGIN -->
                 <div id="authPane_otp" class="hidden space-y-2">
-                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                        <div class="sm:col-span-4">
-                            <label class="text-[11px] font-extrabold opacity-75">10-Digit Mobile Number</label>
-                            <input id="loginOtpPhone" type="tel" maxlength="13" placeholder="9876543210" class="inp mt-1">
-                        </div>
-                        <div class="sm:col-span-3">
-                            <button id="btnSendOtp" onclick="sendOtpAdmin()" class="w-full py-2.5 rounded-xl bg-sky-600 text-white font-black text-xs border-0 cursor-pointer">📩 Send OTP</button>
-                        </div>
-                        <div class="sm:col-span-3">
-                            <label class="text-[11px] font-extrabold opacity-75">Enter SMS OTP</label>
-                            <input id="loginOtpCode" type="text" maxlength="6" placeholder="OTP Code" class="inp mt-1 font-mono">
-                        </div>
-                        <div class="sm:col-span-2">
-                            <button id="btnVerifyOtp" onclick="verifyOtpAdmin()" class="btn-p w-full py-2.5 text-xs">✅ Verify OTP</button>
-                        </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                        <input id="otpPhone" type="tel" placeholder="10-Digit Mobile Number" class="inp sm:col-span-3">
+                        <button id="btnSendOtp" onclick="sendV1Otp()" class="btn-p py-2.5 text-xs">📲 Send OTP</button>
+                    </div>
+                    <div id="otpVerifyRow" class="hidden grid grid-cols-1 sm:grid-cols-4 gap-2">
+                        <input id="otpCode" type="text" placeholder="Enter SMS OTP" class="inp sm:col-span-3 font-mono">
+                        <button id="btnVerifyOtp" onclick="verifyV1Otp()" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-black text-xs border-0 cursor-pointer">✅ Verify OTP &amp; Save</button>
                     </div>
                 </div>
 
-                <!-- TAB 3: DIRECT JWT TOKEN -->
-                <div id="authPane_tok" class="hidden grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                    <div class="sm:col-span-7">
-                        <label class="text-[11px] font-extrabold opacity-75">Bearer JWT Token (eyJ...)</label>
-                        <input id="tkVal" type="text" placeholder="Paste New RWA v1 JWT Token (eyJ...)..." class="inp mt-1 font-mono">
+                <!-- SAVED SCANNER TOKENS CARDS (1-CLICK LOAD COURSES!) -->
+                <div class="pt-3 border-t border-sky-200 space-y-2">
+                    <div class="flex justify-between items-center gap-2">
+                        <div class="text-xs font-black opacity-80">💾 Saved Scanner Tokens (<span id="cvTokensCount">0</span>) — Click "📂 Load Courses" anytime:</div>
+                        <button onclick="loadScannerTokens()" class="px-2.5 py-1 rounded-lg bg-sky-100 text-sky-900 font-black text-[10px] border-0 cursor-pointer">🔄 Reload List</button>
                     </div>
-                    <div class="sm:col-span-3">
-                        <label class="text-[11px] font-extrabold opacity-75">Account Label (Optional)</label>
-                        <input id="tkLabel" type="text" placeholder="e.g. Account 1" class="inp mt-1">
-                    </div>
-                    <div class="sm:col-span-2">
-                        <button id="btnVerifyToken" onclick="verifyAndLoadTokenCourses()" class="btn-p w-full py-2.5 text-xs">🔍 Verify &amp; Save</button>
-                    </div>
+                    <div id="cvTokensList" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs"></div>
                 </div>
-            </div>
 
-            <!-- SAVED SCANNER TOKENS LIST (PERSISTENT CARDS + 1-CLICK LOAD COURSES) -->
-            <div class="glass rounded-2xl p-5 space-y-3">
-                <div class="flex flex-wrap justify-between items-center gap-2 border-b border-sky-200 pb-2.5">
-                    <div>
-                        <h3 class="font-black text-base">💾 Saved Scanner Tokens (<span id="savedTokensCount">0</span>)</h3>
-                        <p class="text-[11px] font-bold opacity-65">Dobara token dalne ki zaroorat nahi — kisi bhi saved account par "📂 Load Courses" dabakar turant batches dekhein</p>
+                <!-- LOADED PURCHASED COURSES WITH OPTIONAL DATE CUTOFF -->
+                <div id="verifiedCoursesWrap" class="hidden pt-4 border-t border-sky-200 space-y-3">
+                    <div class="flex flex-wrap justify-between items-center gap-2">
+                        <h4 id="verifiedCoursesTitle" class="font-black text-sm text-emerald-700">✅ Purchased Courses</h4>
+                        <div class="flex items-center gap-2 text-xs">
+                            <label class="font-extrabold opacity-75 whitespace-nowrap">📅 Optional Cutoff (Only classes on/after):</label>
+                            <input id="scanSinceDate" type="date" class="inp w-auto py-1 text-xs">
+                        </div>
                     </div>
-                    <div class="flex gap-2 flex-wrap">
-                        <button onclick="syncTokensFromCloudDb()" class="px-3 py-2 rounded-xl bg-indigo-600 text-white font-black text-xs border-0 cursor-pointer">☁️ Sync Cloud Tokens</button>
-                        <button onclick="cleanExpiredTokens()" class="px-3 py-2 rounded-xl bg-rose-100 text-rose-800 font-black text-xs border-0 cursor-pointer">🧹 Clean Expired</button>
-                        <button onclick="loadScannerTokens()" class="px-3 py-2 rounded-xl bg-sky-100 text-sky-900 font-black text-xs border-0 cursor-pointer">🔄 Reload List</button>
-                    </div>
-                </div>
-                <div id="cvTokensList" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
-            </div>
-
-            <!-- LOADED PURCHASED COURSES FOR SELECTED ACCOUNT -->
-            <div id="verifiedCoursesWrap" class="hidden glass rounded-2xl p-5 space-y-3 border-2 border-emerald-300">
-                <div class="flex flex-wrap justify-between items-center gap-2 border-b border-emerald-200 pb-2">
-                    <h4 id="verifiedCoursesTitle" class="font-black text-sm text-emerald-800">✅ Purchased Courses</h4>
-                    <div class="flex gap-1.5 flex-wrap">
-                        <button onclick="scanSelectedAccountAll('both')" class="btn-p px-3 py-1.5 text-xs">🚀 Scan All (Both)</button>
-                        <button onclick="scanSelectedAccountAll('only_yt')" class="px-3 py-1.5 rounded-xl bg-red-600 text-white font-black text-xs border-0 cursor-pointer">▶️ Scan All YT</button>
-                        <button onclick="scanSelectedAccountAll('only_tg')" class="px-3 py-1.5 rounded-xl bg-sky-600 text-white font-black text-xs border-0 cursor-pointer">✈️ Scan All TG</button>
-                    </div>
-                </div>
-                <div id="verifiedCoursesGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
-            </div>
-
-            <!-- NIGHTLY AUTO-SCAN FULL SETTINGS CARD -->
-            <div class="glass rounded-2xl p-5 space-y-3">
-                <div class="flex flex-wrap justify-between items-center gap-2 border-b border-sky-200 pb-2">
-                    <div>
-                        <h3 class="font-black text-base">🌙 Nightly Auto-Scan &amp; Token Expiry Alerts</h3>
-                        <p class="text-[11px] font-bold opacity-65">Automatic nightly scanning chalu/band karein, timing badlein, ya token expire hone par TG alert set karein</p>
-                    </div>
-                    <div class="flex gap-2">
-                        <button onclick="saveSettingsSection('nightly_scan')" class="btn-p px-4 py-2 text-xs">💾 Save</button>
-                        <button onclick="resetSettingsSection('nightly_scan')" class="px-3 py-2 rounded-xl bg-rose-100 text-rose-700 font-black text-xs border-0 cursor-pointer">♻️ Reset</button>
-                    </div>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                    <div class="switch-row">
-                        <span class="font-black">🌙 Enable Nightly Scan</span>
-                        <input id="set_ns_enabled" type="checkbox" class="w-5 h-5 accent-blue-600">
-                    </div>
-                    <div class="switch-row">
-                        <span class="font-black">🔔 Token Expiry TG Alert</span>
-                        <input id="set_ns_exp_alert" type="checkbox" class="w-5 h-5 accent-blue-600">
-                    </div>
-                    <div>
-                        <label class="font-extrabold opacity-75">Scan Hour (IST 0–23)</label>
-                        <input id="set_ns_hour" type="number" min="0" max="23" class="inp mt-1" value="23">
-                    </div>
-                    <div>
-                        <label class="font-extrabold opacity-75">Nightly Scan Mode</label>
-                        <select id="set_ns_target" class="inp mt-1">
-                            <option value="both">Both (YT + TG)</option>
-                            <option value="only_yt">Only YouTube</option>
-                            <option value="only_tg">Only Telegram</option>
-                        </select>
-                    </div>
+                    <div id="verifiedCoursesGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
                 </div>
             </div>
         </section>
 
         <!-- =========================================================
-             FOLDER 5: LIVE QUEUE MANAGER (INSPECT, PRIORITIZE & SKIP)
+             FOLDER 5: LIVE QUEUE MANAGER (INSPECT, TOP PRIORITY, SKIP)
              ========================================================= -->
         <section id="folder_queue" class="folder-pane hidden space-y-4">
             <div class="glass rounded-2xl p-5 space-y-4">
                 <div class="flex flex-wrap justify-between items-center gap-2 border-b border-sky-200 pb-3">
                     <div>
-                        <h3 class="font-black text-base">📋 Live Upload Queue Manager (Processing, Next Pending &amp; Failed)</h3>
-                        <p class="text-[11px] font-bold opacity-65">Dekhein abhi kaunsi class upload ho rahi hai, kisi class ko Top Priority par bhejein, ya skip karein</p>
+                        <h3 class="font-black text-base">📋 Live Upload Queue Manager</h3>
+                        <p class="text-[11px] font-bold opacity-65">Dekhein agla kaunsa lecture upload hone wala hai — kisi bhi class ko Top Priority par bhejein ya skip karein</p>
                     </div>
-                    <div class="flex gap-2 flex-wrap">
-                        <button onclick="loadLiveQueue()" class="btn-p px-4 py-2 text-xs">🔄 Refresh Queue</button>
-                        <button onclick="retryAllFailedQueue('')" class="px-3 py-2 rounded-xl bg-amber-500 text-white font-black text-xs border-0 cursor-pointer">🔄 Retry All Failed</button>
-                        <button onclick="clearAllQueue()" class="px-3 py-2 rounded-xl bg-rose-600 text-white font-black text-xs border-0 cursor-pointer">🧹 Clear Queue</button>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <select id="qFilterStatus" onchange="loadLiveQueue()" class="inp w-auto py-1.5 text-xs">
+                            <option value="all">All Active (Processing/Pending/Failed)</option>
+                            <option value="processing">⚙️ Processing Now</option>
+                            <option value="pending">⏳ Pending Only</option>
+                            <option value="failed">❌ Failed Only</option>
+                        </select>
+                        <select id="qFilterCourse" onchange="loadLiveQueue()" class="inp w-auto py-1.5 text-xs">
+                            <option value="">All Courses</option>
+                        </select>
+                        <button onclick="loadLiveQueue()" class="btn-p px-3.5 py-2 text-xs">🔄 Refresh Queue</button>
                     </div>
                 </div>
                 <div id="liveQueueList" class="space-y-2.5 text-xs"></div>
@@ -524,10 +497,9 @@
                 <div class="flex flex-wrap justify-between items-center gap-2 border-b border-sky-200 pb-3">
                     <div>
                         <h3 class="font-black text-base">✈️ Telegram Core &amp; Topic-Wise Index Config</h3>
-                        <p class="text-[11px] font-bold opacity-65">Pyrogram API Credentials, Master Backup Channel, Topic-Wise Pinned Index &amp; Remote Commands</p>
+                        <p class="text-[11px] font-bold opacity-65">Pyrogram API Credentials, Master Backup Channel, Topic-Wise Pinned Index &amp; Global Mode</p>
                     </div>
                     <div class="flex gap-2 flex-wrap">
-                        <button onclick="activateTgWebhook()" class="px-3 py-2 rounded-xl bg-indigo-600 text-white font-black text-xs border-0 cursor-pointer">📡 Activate TG Bot Commands</button>
                         <button onclick="saveSettingsSection('telegram_core')" class="btn-p px-4 py-2 text-xs">💾 Save</button>
                         <button onclick="discardSettingsSection('telegram_core')" class="px-3 py-2 rounded-xl bg-slate-200 text-slate-800 font-black text-xs border-0 cursor-pointer">↩️ Unsave</button>
                         <button onclick="resetSettingsSection('telegram_core')" class="px-3 py-2 rounded-xl bg-rose-100 text-rose-700 font-black text-xs border-0 cursor-pointer">♻️ Reset Default</button>
@@ -575,7 +547,7 @@
                         <input id="set_tg_master_ch" type="text" class="inp mt-1 font-mono" placeholder="-1001234567890">
                     </div>
                     <div class="sm:col-span-2">
-                        <label class="font-extrabold opacity-75">Admin Telegram Chat IDs (Comma-separated for Alerts, Commands, Reports &amp; Backups)</label>
+                        <label class="font-extrabold opacity-75">Admin Telegram Chat IDs (Comma-separated for Alerts, Reports &amp; Backups)</label>
                         <input id="set_tg_admin_chats" type="text" class="inp mt-1 font-mono" placeholder="123456789, -1009876543210">
                     </div>
                 </div>
@@ -915,9 +887,9 @@
         </section>
     </div>
 
-    <!-- COURSE TG CHANNEL, QUALITY & DATE FILTER MODAL -->
+    <!-- COURSE TG CHANNEL, QUALITY & SKIP-VIDEO SETTINGS MODAL -->
     <div id="courseSettingsModal" class="fixed inset-0 z-50 hidden bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-        <div class="glass max-w-md w-full rounded-3xl p-6 space-y-3 text-xs">
+        <div class="glass max-w-md w-full rounded-3xl p-6 space-y-3 text-xs max-h-[92vh] overflow-y-auto">
             <div class="flex justify-between items-center border-b border-sky-200 pb-2">
                 <h3 id="csModalTitle" class="font-black text-base truncate">✈️ Course Channel &amp; Controls</h3>
                 <button onclick="closeCourseSettingsModal()" class="text-rose-600 font-black text-lg bg-transparent border-0 cursor-pointer">✕</button>
@@ -951,25 +923,29 @@
             <div class="grid grid-cols-2 gap-2">
                 <div>
                     <label class="font-extrabold opacity-75">Preferred Video Quality</label>
-                    <select id="csPrefQuality" class="inp mt-1">
-                        <option value="best">🎬 Best Available (1080p/720p)</option>
+                    <select id="csQuality" class="inp mt-1">
+                        <option value="auto">Auto (Best Available)</option>
                         <option value="1080p">1080p Full HD</option>
                         <option value="720p">720p HD</option>
                         <option value="480p">480p Data Saver</option>
-                        <option value="360p">360p Lite</option>
+                        <option value="360p">360p Compact</option>
                     </select>
                 </div>
                 <div>
-                    <label class="font-extrabold opacity-75">Scan From Date (Optional)</label>
-                    <input id="csMinDate" type="date" class="inp mt-1">
+                    <label class="font-extrabold opacity-75">Portal Playback Mode</label>
+                    <select id="csPlaybackMode" class="inp mt-1">
+                        <option value="vault_first">☁️ YT HD + Drive</option>
+                        <option value="hls_live">📡 Live HLS</option>
+                    </select>
                 </div>
             </div>
-            <div>
-                <label class="font-extrabold opacity-75">Portal Playback Mode (Stream Only)</label>
-                <select id="csPlaybackMode" class="inp mt-1">
-                    <option value="vault_first">☁️ YT HD + Drive</option>
-                    <option value="hls_live">📡 Live HLS</option>
-                </select>
+            <div class="switch-row border-amber-200 bg-amber-50/50">
+                <span class="font-black text-amber-900">⏭️ Skip All Videos (PDF + Thumb + Structure Only)</span>
+                <input id="csSkipVideo" type="checkbox" class="w-5 h-5 accent-amber-600">
+            </div>
+            <div class="switch-row border-indigo-200 bg-indigo-50/50">
+                <span class="font-black text-indigo-900">🌙 Include in Nightly Auto-Scan</span>
+                <input id="csAutoScan" type="checkbox" class="w-5 h-5 accent-indigo-600">
             </div>
             <div class="flex gap-2 pt-1">
                 <button onclick="saveCourseSettings()" class="btn-p flex-1 py-2.5 text-xs">💾 Save Course Settings</button>
@@ -978,20 +954,17 @@
         </div>
     </div>
 
-    <!-- SUBJECT CHANNEL OVERRIDE / FORUM TOPIC & VIDEO SKIP MODAL -->
+    <!-- SUBJECT CHANNEL OVERRIDE / FORUM TOPIC & SKIP-VIDEO MODAL -->
     <div id="subjectSettingsModal" class="fixed inset-0 z-50 hidden bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
         <div class="glass max-w-md w-full rounded-3xl p-6 space-y-3 text-xs">
             <div class="flex justify-between items-center border-b border-sky-200 pb-2">
-                <h3 id="ssModalTitle" class="font-black text-base truncate">📚 Subject TG Topic &amp; Video Skip</h3>
+                <h3 id="ssModalTitle" class="font-black text-base truncate">📚 Subject TG Topic &amp; Skip Video</h3>
                 <button onclick="closeSubjectSettingsModal()" class="text-rose-600 font-black text-lg bg-transparent border-0 cursor-pointer">✕</button>
             </div>
             <input id="ssCourseId" type="hidden">
             <input id="ssSubjectId" type="hidden">
-            <div class="switch-row border-amber-300 bg-amber-50/70">
-                <div>
-                    <div class="font-black text-amber-950">⏭️ Skip Videos for This Subject</div>
-                    <div class="text-[10px] font-bold opacity-75">Sirf Structure + Thumbnail + PDFs save hongi, videos skip hongi</div>
-                </div>
+            <div class="switch-row border-amber-300 bg-amber-50">
+                <span class="font-black text-amber-900">⏭️ Skip Videos in This Subject (Save Structure + Thumb + PDF Only)</span>
                 <input id="ssSkipVideo" type="checkbox" class="w-5 h-5 accent-amber-600">
             </div>
             <div>
@@ -1077,8 +1050,9 @@
             topicId: "", topicName: "",
             verifiedToken: "",
             verifiedUid: "",
-            verifiedUserName: "",
-            pendingOtpReqId: "",
+            activeSavedUid: "",
+            otpRequestId: "",
+            otpPhone: "",
             settings: {},
             coursesCache: [],
             ytEnabled: true,
@@ -1091,6 +1065,9 @@
 
         function esc(s) {
             return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+        }
+        function escJs(s) {
+            return String(s ?? "").replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\n/g, " ");
         }
         function extractYtId(raw) {
             const s = String(raw || "").trim();
@@ -1109,7 +1086,7 @@
             el.className = `${colors[type] || colors.info} text-white font-extrabold text-xs px-4 py-3 rounded-2xl shadow-lg pointer-events-auto`;
             el.textContent = msg;
             box.appendChild(el);
-            setTimeout(() => el.remove(), 3500);
+            setTimeout(() => el.remove(), 3800);
         }
 
         async function api(path, method = "GET", body = null) {
@@ -1139,9 +1116,9 @@
             if (name === "analytics") loadChannelAnalytics();
             if (name === "courses" && cv.view === "courses") loadMirrorCourses();
             if (name === "scanner") loadScannerTokens();
-            if (name === "queue") loadLiveQueue();
+            if (name === "queue") { populateCourseDropdowns(); loadLiveQueue(); }
             if (name === "telegram") loadTgBots();
-            if (name === "backup") { loadRestoreJobs(); populateRestoreCourseDropdown(); }
+            if (name === "backup") { loadRestoreJobs(); populateCourseDropdowns(); }
         }
 
         async function unlockCourseAdmin() {
@@ -1198,7 +1175,6 @@
                 loadAllSettings(),
                 loadChannelAnalytics(),
                 loadScannerTokens(),
-                loadLiveQueue(),
                 loadTgBots(),
                 loadRestoreJobs()
             ]);
@@ -1206,66 +1182,44 @@
             else if (cv.view === "subjects") await openMirrorCourse(cv.courseId, cv.courseName);
             else if (cv.view === "topics") await openMirrorSubject(cv.subjectId, cv.subjectName);
             else if (cv.view === "lectures") await openMirrorTopic(cv.topicId, cv.topicName);
+            if (cv.activeFolder === "queue") await loadLiveQueue();
         }
 
         // =========================================================
-        // NIGHTLY AUTO-SCAN ON/OFF & TIME CONTROLS
+        // NIGHTLY AUTO-SCAN QUICK TOGGLE + SEPARATE YT & TG SWITCHES
         // =========================================================
         function updateNightlyUI(ns) {
-            if (!ns) return;
-            cv.nightlyEnabled = ns.enabled !== false;
-            const badge = document.getElementById("nightlyStatusBadge");
-            const btn = document.getElementById("btnToggleNightly");
-            const sub = document.getElementById("nightlySubInfo");
-            const hrSel = document.getElementById("dashNightlyHour");
-            const tgtSel = document.getElementById("dashNightlyTarget");
+            const enabled = ns ? (ns.enabled !== false) : true;
+            const hr = ns && ns.hour_ist !== undefined ? ns.hour_ist : 23;
+            const tgt = (ns && ns.scan_target ? ns.scan_target : "both").toUpperCase();
+            cv.nightlyEnabled = enabled;
 
-            if (badge) {
-                badge.textContent = cv.nightlyEnabled ? "🟢 ON (ACTIVE)" : "🔴 OFF (BAND)";
-                badge.className = cv.nightlyEnabled
-                    ? "px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black"
-                    : "px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-black";
+            const topBtn = document.getElementById("btnQuickNightly");
+            if (topBtn) {
+                topBtn.textContent = enabled ? `🌙 Nightly: ON (${hr}:00)` : "🌙 Nightly: OFF";
+                topBtn.className = `px-3 py-2 rounded-xl ${enabled ? "bg-emerald-600" : "bg-slate-500"} text-white font-black text-xs border-0 cursor-pointer`;
             }
-            if (btn) {
-                btn.textContent = cv.nightlyEnabled ? "⏸ Band Karein (OFF)" : "▶️ Chalu Karein (ON)";
-                btn.className = `px-3.5 py-2 rounded-xl ${cv.nightlyEnabled ? "bg-rose-600" : "bg-emerald-600"} text-white font-black text-xs border-0 cursor-pointer`;
-            }
-            if (hrSel && ns.hour_ist !== undefined && document.activeElement !== hrSel) {
-                hrSel.value = String(ns.hour_ist);
-            }
-            if (tgtSel && ns.scan_target && document.activeElement !== tgtSel) {
-                tgtSel.value = ns.scan_target;
-            }
-            if (sub) {
-                sub.textContent = cv.nightlyEnabled
-                    ? `Active • Roz ${ns.hour_ist ?? 23}:00 IST par ${(ns.scan_target || "both").toUpperCase()} scan hoga${ns.last_run_date ? ` (Last: ${ns.last_run_date})` : ""}`
-                    : "Nightly Automatic Scan abhi BAND (OFF) hai — sirf manual scan chalega";
+            const dashTxt = document.getElementById("dashNightlyText");
+            if (dashTxt) {
+                dashTxt.textContent = enabled
+                    ? `🌙 Nightly Auto-Scan: ON (${hr}:00 IST • ${tgt})`
+                    : "🌙 Nightly Auto-Scan: OFF (Manual Only)";
             }
         }
 
-        async function toggleNightlyScan() {
-            const r = await api("/api/admin/nightly/control", "POST", { enabled: !cv.nightlyEnabled });
-            if (r.ok && r.data.nightly_scan) {
-                updateNightlyUI(r.data.nightly_scan);
-                loadAllSettings();
-                toast(r.data.nightly_scan.enabled ? "🌙 Nightly Auto-Scan CHALU (ON) ho gaya!" : "🌙 Nightly Auto-Scan BAND (OFF) ho gaya!", "success");
+        async function quickToggleNightlyScan() {
+            const nextVal = !cv.nightlyEnabled;
+            const curNs = (cv.settings && cv.settings.nightly_scan) ? { ...cv.settings.nightly_scan } : {};
+            curNs.enabled = nextVal;
+            const r = await api("/api/admin/settings", "POST", { nightly_scan: curNs });
+            if (r.ok && r.data.settings) {
+                cv.settings = r.data.settings;
+                applySettingsToForms("nightly_scan");
+                updateNightlyUI(r.data.settings.nightly_scan);
+                toast(nextVal ? "🌙 Nightly Auto-Scan ENABLED!" : "⏸ Nightly Auto-Scan DISABLED!", "success");
             }
         }
 
-        async function saveNightlyControlFromDash() {
-            const hr = parseInt(document.getElementById("dashNightlyHour").value, 10);
-            const tgt = document.getElementById("dashNightlyTarget").value;
-            const r = await api("/api/admin/nightly/control", "POST", { hour_ist: hr, scan_target: tgt });
-            if (r.ok && r.data.nightly_scan) {
-                updateNightlyUI(r.data.nightly_scan);
-                loadAllSettings();
-                toast(`✅ Nightly Scan Schedule Saved (${hr}:00 IST, ${tgt.toUpperCase()})!`, "success");
-            }
-        }
-
-        // =========================================================
-        // SEPARATE YT & TG ENGINE TOGGLES
-        // =========================================================
         function updateEngineButtonsUI(wc) {
             cv.ytEnabled = wc.yt_worker_enabled !== false;
             cv.tgEnabled = wc.tg_worker_enabled !== false;
@@ -1434,6 +1388,15 @@
 
         function applySettingsToForms(onlySection = "") {
             const s = cv.settings || {};
+            if (!onlySection || onlySection === "nightly_scan") {
+                const ns = s.nightly_scan || {};
+                document.getElementById("set_ns_enabled").checked = ns.enabled !== false;
+                document.getElementById("set_ns_alert").checked = ns.token_expiry_alert !== false;
+                document.getElementById("set_ns_hour").value = ns.hour_ist ?? 23;
+                document.getElementById("set_ns_target").value = ns.scan_target || "both";
+                document.getElementById("set_ns_last_run").value = ns.last_run_date || "Never";
+                updateNightlyUI(ns);
+            }
             if (!onlySection || onlySection === "telegram_core") {
                 const tc = s.telegram_core || {};
                 document.getElementById("set_tg_enabled").checked = tc.enabled !== false;
@@ -1480,14 +1443,6 @@
                 document.getElementById("set_wc_min_bat").value = wc.min_battery_pct ?? 15;
                 updateEngineButtonsUI(wc);
             }
-            if (!onlySection || onlySection === "nightly_scan") {
-                const ns = s.nightly_scan || {};
-                document.getElementById("set_ns_enabled").checked = ns.enabled !== false;
-                document.getElementById("set_ns_exp_alert").checked = ns.notify_token_expiry !== false;
-                document.getElementById("set_ns_hour").value = ns.hour_ist ?? 23;
-                document.getElementById("set_ns_target").value = ns.scan_target || "both";
-                updateNightlyUI(ns);
-            }
             if (!onlySection || onlySection === "retry_and_reports") {
                 const rr = s.retry_and_reports || {};
                 document.getElementById("set_rr_retry_en").checked = rr.auto_retry_enabled !== false;
@@ -1502,6 +1457,14 @@
         }
 
         function collectSectionPayload(sec) {
+            if (sec === "nightly_scan") {
+                return {
+                    enabled: document.getElementById("set_ns_enabled").checked,
+                    token_expiry_alert: document.getElementById("set_ns_alert").checked,
+                    hour_ist: Math.max(0, Math.min(23, parseInt(document.getElementById("set_ns_hour").value) || 0)),
+                    scan_target: document.getElementById("set_ns_target").value
+                };
+            }
             if (sec === "telegram_core") {
                 return {
                     enabled: document.getElementById("set_tg_enabled").checked,
@@ -1550,14 +1513,6 @@
                     min_free_gb: parseFloat(document.getElementById("set_wc_min_gb").value) || 2.0,
                     battery_guard_enabled: document.getElementById("set_wc_bat_guard").checked,
                     min_battery_pct: parseInt(document.getElementById("set_wc_min_bat").value) || 15
-                };
-            }
-            if (sec === "nightly_scan") {
-                return {
-                    enabled: document.getElementById("set_ns_enabled").checked,
-                    notify_token_expiry: document.getElementById("set_ns_exp_alert").checked,
-                    hour_ist: parseInt(document.getElementById("set_ns_hour").value) ?? 23,
-                    scan_target: document.getElementById("set_ns_target").value
                 };
             }
             if (sec === "retry_and_reports") {
@@ -1640,13 +1595,8 @@
         }
 
         // =========================================================
-        // MULTI-BOT MANAGER & WEBHOOK ACTIVATOR
+        // MULTI-BOT MANAGER
         // =========================================================
-        async function activateTgWebhook() {
-            const r = await api("/api/admin/tg/set_webhook", "POST", {});
-            toast(r.data.message || "Done", r.ok ? "success" : "error");
-        }
-
         async function loadTgBots() {
             try {
                 const r = await api("/api/admin/tg_bots");
@@ -1672,8 +1622,8 @@
                         <div class="text-[11px] font-bold opacity-75">📤 Uploads: ${b.uploads_count || 0} ${b.last_error ? `• ⚠️ ${esc(b.last_error)}` : ""}</div>
                         <div class="flex gap-1.5 pt-1">
                             <button onclick='editBotRow(${JSON.stringify({id:b.bot_id,label:b.label,token:b.token,order:b.order||0})})' class="flex-1 py-1.5 rounded-xl bg-sky-100 text-sky-900 font-black text-[11px] border-0 cursor-pointer">✏️ Edit</button>
-                            <button onclick="toggleTgBot('${esc(b.bot_id)}', ${!b.active})" class="flex-1 py-1.5 rounded-xl ${b.active ? "bg-amber-500" : "bg-emerald-600"} text-white font-black text-[11px] border-0 cursor-pointer">${b.active ? "⏸ Pause" : "▶️ Enable"}</button>
-                            <button onclick="deleteTgBot('${esc(b.bot_id)}')" class="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-black text-[11px] border-0 cursor-pointer">🗑</button>
+                            <button onclick="toggleTgBot('${escJs(b.bot_id)}', ${!b.active})" class="flex-1 py-1.5 rounded-xl ${b.active ? "bg-amber-500" : "bg-emerald-600"} text-white font-black text-[11px] border-0 cursor-pointer">${b.active ? "⏸ Pause" : "▶️ Enable"}</button>
+                            <button onclick="deleteTgBot('${escJs(b.bot_id)}')" class="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-black text-[11px] border-0 cursor-pointer">🗑</button>
                         </div>
                     </div>`;
                 }).join("");
@@ -1717,57 +1667,6 @@
         }
 
         // =========================================================
-        // LIVE QUEUE MANAGER (INSPECT, PRIORITIZE, SKIP)
-        // =========================================================
-        async function loadLiveQueue() {
-            try {
-                const r = await api("/api/admin/queue/list?limit=50");
-                const items = (r.data && r.data.items) || [];
-                const box = document.getElementById("liveQueueList");
-                if (!box) return;
-                if (!items.length) {
-                    box.innerHTML = `<div class="p-6 rounded-2xl bg-emerald-50 text-emerald-800 text-center font-black">✅ Upload Queue bilkul khali hai — sabhi classes complete ho chuki hain!</div>`;
-                    return;
-                }
-                box.innerHTML = items.map(it => {
-                    const stBadge = it.status === "processing"
-                        ? `<span class="px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-black animate-pulse">⚡ PROCESSING</span>`
-                        : (it.status === "failed"
-                            ? `<span class="px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">❌ FAILED (R:${it.retry_count || 0})</span>`
-                            : `<span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black">⏳ PENDING</span>`);
-                    return `
-                    <div class="p-3.5 rounded-2xl bg-white border-2 ${it.manual_priority ? "border-rose-400" : "border-sky-200"} flex flex-wrap justify-between items-center gap-3">
-                        <div class="min-w-0 flex-1 space-y-1">
-                            <div class="flex items-center gap-1.5 flex-wrap">
-                                ${stBadge}
-                                ${it.manual_priority ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-black">🔥 TOP PRIORITY</span>` : ""}
-                                ${it.skip_video ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black">⏭️ PDF/Thumb Only</span>` : ""}
-                                <span class="text-[10px] font-black text-indigo-700">#${esc(it.seq_code || "000")} • ID ${esc(it.lecture_id)}</span>
-                            </div>
-                            <div class="font-black text-sm truncate">${esc(it.title)}</div>
-                            <div class="text-[11px] font-bold opacity-70 truncate">🎓 ${esc(it.course_name)} • 📚 ${esc(it.subject_name)} • 📂 ${esc(it.topic_name)}</div>
-                            ${it.error_message ? `<div class="text-[10px] font-bold text-rose-600">⚠️ ${esc(it.error_message)}</div>` : ""}
-                        </div>
-                        <div class="flex gap-1.5 shrink-0">
-                            ${it.status !== "processing" ? `
-                            <button onclick="prioritizeQueueItem('${esc(it.lecture_id)}')" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-black text-[11px] border-0 cursor-pointer">🔥 Top Priority</button>
-                            <button onclick="skipQueueItem('${esc(it.lecture_id)}')" class="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-black text-[11px] border-0 cursor-pointer">⏭️ Skip</button>` : ""}
-                        </div>
-                    </div>`;
-                }).join("");
-            } catch {}
-        }
-
-        async function prioritizeQueueItem(lid) {
-            const r = await api("/api/admin/queue/prioritize", "POST", { lecture_id: lid });
-            if (r.ok) { toast(`🔥 Class #${lid} moved to Top Priority!`, "success"); loadLiveQueue(); }
-        }
-        async function skipQueueItem(lid) {
-            const r = await api("/api/admin/queue/skip_item", "POST", { lecture_id: lid });
-            if (r.ok) { toast(`⏭️ Class #${lid} skipped from queue!`, "info"); loadLiveQueue(); pollStatusOnly(); }
-        }
-
-        // =========================================================
         // REMOTE WORKER QUICK ACTIONS
         // =========================================================
         async function quickWorkerState(st) {
@@ -1786,14 +1685,78 @@
         }
 
         // =========================================================
-        // 1-CLICK RESTORE & JSON BACKUP
+        // LIVE QUEUE MANAGER (INSPECT, TOP PRIORITY, SKIP, DELETE)
         // =========================================================
-        function populateRestoreCourseDropdown() {
-            const sel = document.getElementById("rstCourseSelect");
-            if (!sel) return;
-            sel.innerHTML = (cv.coursesCache || []).map(c => `<option value="${esc(c.course_id)}">#${esc(c.course_id)} — ${esc(c.course_name)}</option>`).join("") || `<option value="">No courses archived</option>`;
+        function populateCourseDropdowns() {
+            const list = cv.coursesCache || [];
+            const rstSel = document.getElementById("rstCourseSelect");
+            if (rstSel) {
+                rstSel.innerHTML = list.map(c => `<option value="${esc(c.course_id)}">#${esc(c.course_id)} — ${esc(c.course_name)}</option>`).join("") || `<option value="">No courses archived</option>`;
+            }
+            const qSel = document.getElementById("qFilterCourse");
+            if (qSel) {
+                const prev = qSel.value;
+                qSel.innerHTML = `<option value="">All Courses</option>` + list.map(c => `<option value="${esc(c.course_id)}">#${esc(c.course_id)} — ${esc(c.course_name)}</option>`).join("");
+                qSel.value = prev;
+            }
         }
 
+        async function loadLiveQueue() {
+            const box = document.getElementById("liveQueueList");
+            if (!box) return;
+            const st = document.getElementById("qFilterStatus")?.value || "all";
+            const cid = document.getElementById("qFilterCourse")?.value || "";
+            box.innerHTML = `<div class="p-4 text-center font-bold opacity-65">🔄 Loading Live Queue...</div>`;
+            try {
+                const r = await api(`/api/admin/queue/list?status=${encodeURIComponent(st)}&course_id=${encodeURIComponent(cid)}&limit=100`);
+                const items = (r.data && r.data.items) || [];
+                if (!items.length) {
+                    box.innerHTML = `<div class="p-6 rounded-2xl bg-emerald-50 text-emerald-800 text-center font-black">✅ Queue bilkul clear hai! Koi pending ya failed item nahi hai.</div>`;
+                    return;
+                }
+                box.innerHTML = items.map((it, idx) => {
+                    const badge = it.status === "processing"
+                        ? "bg-blue-600 text-white animate-pulse"
+                        : (it.status === "failed" ? "bg-rose-600 text-white" : "bg-amber-100 text-amber-900");
+                    return `
+                    <div class="p-3.5 rounded-2xl bg-white border-2 ${it.priority_boost > 0 ? "border-indigo-400" : "border-sky-200"} flex flex-wrap justify-between items-center gap-3">
+                        <div class="min-w-0 flex-1 space-y-1">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${badge}">#${idx + 1} ${esc(it.status)}</span>
+                                ${it.priority_boost > 0 ? `<span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black">⬆️ TOP PRIORITY</span>` : ""}
+                                ${it.skip_video ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black">⏭️ PDF/Thumb Only</span>` : ""}
+                                <span class="font-mono text-[10px] font-black text-slate-500">ID: ${esc(it.lecture_id)} • Seq #${esc(it.seq_code || "000")}</span>
+                            </div>
+                            <div class="font-black text-sm truncate">${esc(it.title)}</div>
+                            <div class="text-[11px] font-bold opacity-70 truncate">🎓 ${esc(it.course_name)} › 📚 ${esc(it.subject_name)} › 📂 ${esc(it.topic_name)}</div>
+                            ${(it.error_message || it.yt_error || it.tg_error) ? `<div class="text-[11px] font-bold text-rose-600">⚠️ ${esc(it.error_message || it.yt_error || it.tg_error)}</div>` : ""}
+                        </div>
+                        <div class="flex gap-1.5 shrink-0 flex-wrap">
+                            <button onclick="boostQueueLecture('${escJs(it.lecture_id)}')" class="px-2.5 py-1.5 rounded-xl bg-indigo-600 text-white font-black text-[11px] border-0 cursor-pointer" title="Move to Top of Queue">⬆️ Top</button>
+                            <button onclick="skipQueueLecture('${escJs(it.lecture_id)}', false)" class="px-2.5 py-1.5 rounded-xl bg-amber-500 text-white font-black text-[11px] border-0 cursor-pointer" title="Mark Skipped">⏭️ Skip</button>
+                            <button onclick="skipQueueLecture('${escJs(it.lecture_id)}', true)" class="px-2.5 py-1.5 rounded-xl bg-rose-600 text-white font-black text-[11px] border-0 cursor-pointer" title="Delete from Queue">🗑</button>
+                        </div>
+                    </div>`;
+                }).join("");
+            } catch {
+                box.innerHTML = `<div class="p-4 text-rose-600 font-bold">Queue load error.</div>`;
+            }
+        }
+
+        async function boostQueueLecture(lid) {
+            const r = await api("/api/admin/queue/boost", "POST", { lecture_id: lid });
+            if (r.ok) { toast(`⬆️ Class #${lid} moved to TOP priority!`, "success"); loadLiveQueue(); }
+        }
+
+        async function skipQueueLecture(lid, delDoc) {
+            if (delDoc && !confirm(`Class #${lid} ko database queue se remove karein?`)) return;
+            const r = await api("/api/admin/queue/skip", "POST", { lecture_id: lid, delete: delDoc });
+            if (r.ok) { toast(delDoc ? `🗑 Removed #${lid}` : `⏭️ Skipped #${lid}`, "info"); loadLiveQueue(); pollStatusOnly(); }
+        }
+
+        // =========================================================
+        // 1-CLICK RESTORE & JSON BACKUP
+        // =========================================================
         async function loadRestoreJobs() {
             try {
                 const r = await api("/api/admin/restore_jobs");
@@ -1868,195 +1831,277 @@
         }
 
         // =========================================================
-        // RWA v1 PASSWORD / OTP / JWT LOGIN & SAVED TOKENS MANAGER
+        // TOKEN ADD (BEARER / PASSWORD / OTP), SAVED LIST & 1-CLICK LOAD
         // =========================================================
-        function switchAuthTab(tab) {
-            ["pass", "otp", "tok"].forEach(t => {
+        function switchAuthAddTab(tab) {
+            ["token", "pass", "otp"].forEach(t => {
                 document.getElementById(`authPane_${t}`).classList.toggle("hidden", t !== tab);
-                const btn = document.getElementById(`authTabBtn_${t}`);
-                btn.className = t === tab
-                    ? "px-3.5 py-2 rounded-xl bg-blue-600 text-white font-black text-xs border-0 cursor-pointer"
-                    : "px-3.5 py-2 rounded-xl bg-sky-100 text-sky-900 font-black text-xs border-0 cursor-pointer";
+                document.getElementById(`authTab_${t}`).classList.toggle("active", t === tab);
             });
         }
 
-        function renderLoadedAccountCourses(data) {
-            cv.verifiedToken = data.token || "";
-            cv.verifiedUid = String(data.user_id || "");
-            cv.verifiedUserName = data.user_name || `User #${cv.verifiedUid}`;
-            const courses = data.courses || [];
-
-            const badge = document.getElementById("tkVerifyStatus");
-            badge.className = "px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black";
-            badge.textContent = `✅ Active • ${cv.verifiedUserName} (${courses.length} Courses)`;
-            badge.classList.remove("hidden");
-
+        function renderLoadedCoursesGrid(userName, uid, courses) {
             const wrap = document.getElementById("verifiedCoursesWrap");
             const grid = document.getElementById("verifiedCoursesGrid");
             wrap.classList.remove("hidden");
             document.getElementById("verifiedCoursesTitle").textContent =
-                `✅ ${cv.verifiedUserName} (#${cv.verifiedUid}) — ${courses.length} Purchased Course(s)`;
+                `✅ ${userName || "Account"} (UID: ${uid}) — ${courses.length} Purchased Course(s)`;
 
             grid.innerHTML = courses.map(c => `
                 <div class="p-3 rounded-2xl bg-sky-50/90 border-2 ${c.isExpired ? "border-rose-200 opacity-75" : "border-sky-200"} space-y-2.5">
                     <div class="flex items-center gap-3 min-w-0">
                         <img src="${esc(c.exam_logo || 'https://placehold.co/64x64/0284c7/ffffff?text=RWA')}" onerror="this.src='https://placehold.co/64x64/0284c7/ffffff?text=RWA'" class="w-12 h-12 rounded-xl object-cover shrink-0">
                         <div class="min-w-0">
-                            <div class="flex gap-1 items-center">
+                            <div class="flex gap-1 items-center flex-wrap">
                                 <span class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-black">#${esc(c.id)}</span>
-                                ${c.isExpired ? `<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[9px] font-black">EXPIRED</span>` : ""}
+                                ${c.isExpired ? `<span class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-black">EXPIRED</span>` : ""}
                             </div>
                             <div class="font-black text-xs mt-0.5 line-clamp-2">${esc(c.course_name)}</div>
                         </div>
                     </div>
                     <div class="flex gap-1.5">
-                        <button onclick="startCourseScan('${esc(c.id)}', 'both')" class="btn-p flex-1 py-1.5 text-[11px]">🚀 Both</button>
-                        <button onclick="startCourseScan('${esc(c.id)}', 'only_yt')" class="px-2.5 py-1.5 rounded-xl bg-red-600 text-white font-black text-[11px] border-0 cursor-pointer">▶️ YT</button>
-                        <button onclick="startCourseScan('${esc(c.id)}', 'only_tg')" class="px-2.5 py-1.5 rounded-xl bg-sky-600 text-white font-black text-[11px] border-0 cursor-pointer">✈️ TG</button>
+                        <button onclick="startCourseScan('${escJs(c.id)}', 'both')" class="btn-p flex-1 py-1.5 text-[11px]">🚀 Both</button>
+                        <button onclick="startCourseScan('${escJs(c.id)}', 'only_yt')" class="px-2.5 py-1.5 rounded-xl bg-red-600 text-white font-black text-[11px] border-0 cursor-pointer">▶️ YT</button>
+                        <button onclick="startCourseScan('${escJs(c.id)}', 'only_tg')" class="px-2.5 py-1.5 rounded-xl bg-sky-600 text-white font-black text-[11px] border-0 cursor-pointer">✈️ TG</button>
                     </div>
-                </div>`).join("") || `<div class="col-span-full p-4 rounded-xl bg-amber-50 text-xs font-bold">Is account mein koi purchased course nahi mila.</div>`;
+                </div>`).join("") || `<div class="col-span-full p-4 rounded-xl bg-amber-50 text-xs font-bold">Koi purchased course nahi mila.</div>`;
         }
 
-        async function loginWithPasswordAdmin() {
-            const ident = document.getElementById("loginPassIdent").value.trim();
-            const pwd = document.getElementById("loginPassSecret").value.trim();
-            const lbl = document.getElementById("loginPassLabel").value.trim();
-            if (!ident || !pwd) return toast("Phone/Email aur Password dalein.", "warning");
-
-            const btn = document.getElementById("btnLoginPass");
-            btn.disabled = true; btn.textContent = "🔄 Logging in...";
-            try {
-                const r = await api("/api/admin/token/login_password", "POST", { identifier: ident, password: pwd, label: lbl });
-                btn.disabled = false; btn.textContent = "🔓 Login & Save";
-                if (!r.ok || r.data.status !== "success") {
-                    return toast(r.data.message || "Password login failed!", "error");
-                }
-                document.getElementById("loginPassSecret").value = "";
-                toast(r.data.message || "✅ Login & Token Saved!", "success");
-                loadScannerTokens();
-                renderLoadedAccountCourses(r.data);
-            } catch {
-                btn.disabled = false; btn.textContent = "🔓 Login & Save";
-                toast("Server error during password login.", "error");
-            }
-        }
-
-        async function sendOtpAdmin() {
-            const ph = document.getElementById("loginOtpPhone").value.trim();
-            if (!ph) return toast("Mobile number dalein.", "warning");
-            const btn = document.getElementById("btnSendOtp");
-            btn.disabled = true; btn.textContent = "🔄 Sending...";
-            try {
-                const r = await api("/api/admin/token/otp_send", "POST", { phone: ph });
-                btn.disabled = false; btn.textContent = "📩 Send OTP";
-                if (!r.ok || r.data.status !== "success") {
-                    return toast(r.data.message || "OTP send failed!", "error");
-                }
-                cv.pendingOtpReqId = r.data.otp_request_id || "";
-                toast(r.data.message || "✅ OTP Sent!", "success");
-            } catch {
-                btn.disabled = false; btn.textContent = "📩 Send OTP";
-                toast("Error sending OTP.", "error");
-            }
-        }
-
-        async function verifyOtpAdmin() {
-            const code = document.getElementById("loginOtpCode").value.trim();
-            if (!cv.pendingOtpReqId) return toast("Pehle Send OTP dabayein.", "warning");
-            if (!code) return toast("OTP code enter karein.", "warning");
-
-            const btn = document.getElementById("btnVerifyOtp");
-            btn.disabled = true; btn.textContent = "🔄 Verifying...";
-            try {
-                const r = await api("/api/admin/token/otp_verify", "POST", { otp_request_id: cv.pendingOtpReqId, code });
-                btn.disabled = false; btn.textContent = "✅ Verify OTP";
-                if (!r.ok || r.data.status !== "success") {
-                    return toast(r.data.message || "OTP verify failed!", "error");
-                }
-                cv.pendingOtpReqId = "";
-                document.getElementById("loginOtpCode").value = "";
-                toast(r.data.message || "✅ OTP Verified & Saved!", "success");
-                loadScannerTokens();
-                renderLoadedAccountCourses(r.data);
-            } catch {
-                btn.disabled = false; btn.textContent = "✅ Verify OTP";
-                toast("Error verifying OTP.", "error");
-            }
+        function setTokenStatusBadge(text, type = "info") {
+            const badge = document.getElementById("tkVerifyStatus");
+            const cls = {
+                info: "bg-sky-100 text-sky-800",
+                success: "bg-emerald-100 text-emerald-800",
+                error: "bg-rose-100 text-rose-800"
+            };
+            badge.className = `px-3 py-1 rounded-full text-xs font-black ${cls[type] || cls.info}`;
+            badge.textContent = text;
+            badge.classList.remove("hidden");
         }
 
         async function verifyAndLoadTokenCourses() {
             const rawTok = document.getElementById("tkVal").value.trim();
-            const lbl = document.getElementById("tkLabel").value.trim();
             const btn = document.getElementById("btnVerifyToken");
-            const badge = document.getElementById("tkVerifyStatus");
-            if (!rawTok) return toast("Pehle JWT Token paste karein.", "warning");
+            if (!rawTok) return toast("Pehle New RWA v1 Bearer Token paste karein.", "warning");
 
             btn.disabled = true; btn.textContent = "🔄 Checking...";
-            badge.className = "px-3 py-1 rounded-full bg-sky-100 text-sky-800 text-xs font-black";
-            badge.textContent = "🔄 Verifying...";
-            badge.classList.remove("hidden");
+            setTokenStatusBadge("🔄 Verifying Token...", "info");
 
             try {
-                const r = await api("/api/admin/token/verify", "POST", { token: rawTok, label: lbl });
+                const r = await api("/api/admin/token/verify", "POST", { token: rawTok });
                 btn.disabled = false; btn.textContent = "🔍 Verify & Save";
 
                 if (!r.ok || r.data.status !== "success") {
-                    badge.className = "px-3 py-1 rounded-full bg-rose-100 text-rose-800 text-xs font-black";
-                    badge.textContent = "❌ " + (r.data.message || "Token Invalid!");
+                    setTokenStatusBadge("❌ " + (r.data.message || "Token Invalid!"), "error");
+                    document.getElementById("verifiedCoursesWrap").classList.add("hidden");
                     toast(r.data.message || "Token invalid!", "error");
                     return;
                 }
 
+                cv.verifiedToken = rawTok;
+                cv.verifiedUid = r.data.user_id || "";
+                cv.activeSavedUid = cv.verifiedUid;
                 document.getElementById("tkVal").value = "";
+                const courses = r.data.courses || [];
+
+                setTokenStatusBadge(`✅ Saved • UID ${cv.verifiedUid} (${courses.length} Courses)`, "success");
                 toast(r.data.message || "Token Verified & Saved!", "success");
-                loadScannerTokens();
-                renderLoadedAccountCourses(r.data);
+                if (Array.isArray(r.data.tokens)) renderScannerTokens(r.data.tokens);
+                else loadScannerTokens();
+                renderLoadedCoursesGrid(r.data.user_name, cv.verifiedUid, courses);
             } catch {
                 btn.disabled = false; btn.textContent = "🔍 Verify & Save";
                 toast("Server error while verifying token.", "error");
             }
         }
 
-        async function loadCoursesFromSavedToken(uid) {
-            toast(`🔄 Loading courses for UID #${uid}...`, "info");
+        async function loginWithV1Password() {
+            const ident = document.getElementById("pwIdent").value.trim();
+            const pwd = document.getElementById("pwPass").value.trim();
+            const btn = document.getElementById("btnPwLogin");
+            if (!ident || !pwd) return toast("Phone/Email aur Password dono dalein.", "warning");
+
+            btn.disabled = true; btn.textContent = "🔄 Logging in...";
+            setTokenStatusBadge("🔄 Logging into New RWA v1...", "info");
             try {
-                const r = await api("/api/admin/token/load_courses", "POST", { user_id: uid });
+                const r = await api("/api/admin/token/login_password", "POST", { identifier: ident, password: pwd });
+                btn.disabled = false; btn.textContent = "🔓 Login & Save";
                 if (!r.ok || r.data.status !== "success") {
-                    loadScannerTokens();
-                    return toast(r.data.message || "Token expired ya courses load fail!", "error");
+                    setTokenStatusBadge("❌ " + (r.data.message || "Login failed!"), "error");
+                    return toast(r.data.message || "Login failed!", "error");
                 }
-                toast(r.data.message || "✅ Courses Loaded!", "success");
-                renderLoadedAccountCourses(r.data);
+                cv.verifiedToken = "";
+                cv.verifiedUid = r.data.user_id || "";
+                cv.activeSavedUid = cv.verifiedUid;
+                document.getElementById("pwPass").value = "";
+                setTokenStatusBadge(`✅ Logged In • ${r.data.user_name} (${(r.data.courses || []).length} Courses)`, "success");
+                toast(r.data.message || "Login Successful!", "success");
+                if (Array.isArray(r.data.tokens)) renderScannerTokens(r.data.tokens);
+                else loadScannerTokens();
+                renderLoadedCoursesGrid(r.data.user_name, cv.verifiedUid, r.data.courses || []);
             } catch {
-                toast("Error loading courses from saved token.", "error");
+                btn.disabled = false; btn.textContent = "🔓 Login & Save";
+                toast("Server error during login.", "error");
             }
         }
 
-        async function scanSelectedAccountAll(scanTarget = "both") {
-            if (!cv.verifiedUid && !cv.verifiedToken) return toast("Pehle kisi saved token par 'Load Courses' dabayein.", "warning");
-            await startCourseScan("", scanTarget);
+        async function sendV1Otp() {
+            const phone = document.getElementById("otpPhone").value.trim();
+            const btn = document.getElementById("btnSendOtp");
+            if (!phone) return toast("Mobile number dalein.", "warning");
+            btn.disabled = true; btn.textContent = "🔄 Sending...";
+            setTokenStatusBadge("🔄 Sending OTP...", "info");
+            try {
+                const r = await api("/api/admin/token/otp_send", "POST", { phone });
+                btn.disabled = false; btn.textContent = "📲 Send OTP";
+                if (!r.ok || r.data.status !== "success") {
+                    setTokenStatusBadge("❌ " + (r.data.message || "OTP send failed!"), "error");
+                    return toast(r.data.message || "OTP failed", "error");
+                }
+                cv.otpRequestId = r.data.otp_request_id || "";
+                cv.otpPhone = phone;
+                document.getElementById("otpVerifyRow").classList.remove("hidden");
+                setTokenStatusBadge(`✅ OTP Sent to ${r.data.masked_phone || phone}`, "success");
+                toast(r.data.message || "OTP Sent!", "success");
+            } catch {
+                btn.disabled = false; btn.textContent = "📲 Send OTP";
+                toast("Network error while sending OTP.", "error");
+            }
         }
 
-        async function syncTokensFromCloudDb() {
-            toast("☁️ Syncing tokens from Cloud Server...", "info");
+        async function verifyV1Otp() {
+            const code = document.getElementById("otpCode").value.trim();
+            const btn = document.getElementById("btnVerifyOtp");
+            if (!cv.otpRequestId || !code) return toast("Pehle OTP bhejein aur SMS code dalein.", "warning");
+            btn.disabled = true; btn.textContent = "🔄 Verifying...";
+            try {
+                const r = await api("/api/admin/token/otp_verify", "POST", {
+                    otp_request_id: cv.otpRequestId,
+                    code,
+                    phone: cv.otpPhone
+                });
+                btn.disabled = false; btn.textContent = "✅ Verify OTP & Save";
+                if (!r.ok || r.data.status !== "success") {
+                    setTokenStatusBadge("❌ " + (r.data.message || "OTP invalid!"), "error");
+                    return toast(r.data.message || "OTP verify failed!", "error");
+                }
+                cv.verifiedToken = "";
+                cv.verifiedUid = r.data.user_id || "";
+                cv.activeSavedUid = cv.verifiedUid;
+                cv.otpRequestId = "";
+                document.getElementById("otpCode").value = "";
+                document.getElementById("otpVerifyRow").classList.add("hidden");
+                setTokenStatusBadge(`✅ Verified • ${r.data.user_name} (${(r.data.courses || []).length} Courses)`, "success");
+                toast(r.data.message || "OTP Verified!", "success");
+                if (Array.isArray(r.data.tokens)) renderScannerTokens(r.data.tokens);
+                else loadScannerTokens();
+                renderLoadedCoursesGrid(r.data.user_name, cv.verifiedUid, r.data.courses || []);
+            } catch {
+                btn.disabled = false; btn.textContent = "✅ Verify OTP & Save";
+                toast("Server error verifying OTP.", "error");
+            }
+        }
+
+        async function loadCoursesFromSavedToken(uid, label) {
+            setTokenStatusBadge(`🔄 Loading courses for ${label || uid}...`, "info");
+            try {
+                const r = await api("/api/admin/token/load_saved", "POST", { user_id: uid });
+                if (!r.ok || r.data.status !== "success") {
+                    setTokenStatusBadge("❌ " + (r.data.message || "Token Expired!"), "error");
+                    return toast(r.data.message || "Saved token expire ho gaya hai.", "error");
+                }
+                cv.verifiedToken = "";
+                cv.verifiedUid = r.data.user_id || uid;
+                cv.activeSavedUid = cv.verifiedUid;
+                const courses = r.data.courses || [];
+                setTokenStatusBadge(`✅ Loaded ${r.data.user_name} (${courses.length} Courses)`, "success");
+                toast(`📂 Loaded ${courses.length} course(s) from saved token!`, "success");
+                renderLoadedCoursesGrid(r.data.user_name, cv.verifiedUid, courses);
+            } catch {
+                toast("Failed loading courses for saved token.", "error");
+            }
+        }
+
+        async function syncCloudDbTokens() {
+            toast("☁️ Syncing active v1 tokens from Cloud Server DB...", "info");
             const r = await api("/api/admin/tokens/sync_cloud", "POST", {});
-            toast(r.data.message || "Done", r.ok ? "success" : "error");
-            loadScannerTokens();
+            if (r.ok) {
+                toast(r.data.message || "Cloud tokens synced!", "success");
+                if (Array.isArray(r.data.tokens)) renderScannerTokens(r.data.tokens);
+                else loadScannerTokens();
+            } else toast("Cloud sync failed.", "error");
         }
 
         async function cleanExpiredTokens() {
             const r = await api("/api/admin/tokens/clean_expired", "POST", {});
             if (r.ok) {
-                toast(`🧹 Removed ${r.data.removed_count || 0} expired/legacy token(s)!`, "info");
-                loadScannerTokens();
+                toast(r.data.message || "Cleaned expired tokens!", "info");
+                if (Array.isArray(r.data.tokens)) renderScannerTokens(r.data.tokens);
+                else loadScannerTokens();
+            }
+        }
+
+        async function loadScannerTokens() {
+            try {
+                const r = await api("/api/admin/tokens");
+                renderScannerTokens((r.data && r.data.tokens) || []);
+            } catch {}
+        }
+
+        function renderScannerTokens(list) {
+            const cntEl = document.getElementById("cvTokensCount");
+            if (cntEl) cntEl.textContent = list.length;
+            const box = document.getElementById("cvTokensList");
+            if (!box) return;
+            if (!list.length) {
+                box.innerHTML = `<div class="col-span-full p-4 rounded-xl bg-amber-50 text-amber-900 font-bold">Abhi koi scanner token saved nahi hai. Upar Bearer Token / Password / OTP se account add karein ya Cloud Sync dabaein.</div>`;
+                return;
+            }
+            box.innerHTML = list.map(t => {
+                const stBadge = t.status === "ACTIVE"
+                    ? "bg-emerald-100 text-emerald-800"
+                    : (t.status === "LEGACY_TEACHX" ? "bg-amber-100 text-amber-800" : "bg-rose-100 text-rose-800");
+                const isSelected = cv.activeSavedUid && String(cv.activeSavedUid) === String(t.user_id);
+                return `
+                <div class="p-3.5 rounded-2xl bg-white border-2 ${isSelected ? "border-blue-500 shadow-md" : "border-sky-200"} space-y-2">
+                    <div class="flex justify-between items-start gap-2">
+                        <div class="min-w-0">
+                            <div class="font-black text-xs truncate">👤 ${esc(t.label || "Account")}</div>
+                            <div class="font-mono text-[10px] opacity-65">UID: ${esc(t.user_id)} • ${esc(t.source || "db").toUpperCase()}</div>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${stBadge}">${esc(t.status || "ACTIVE")}</span>
+                    </div>
+                    <div class="text-[10px] font-bold opacity-75">⏳ ${esc(t.remaining_text || "--")} ${t.exp_ist ? `(${esc(t.exp_ist)})` : ""}</div>
+                    ${t.token_preview ? `<div class="font-mono text-[10px] bg-slate-50 px-2 py-1 rounded border border-slate-200 truncate opacity-75">${esc(t.token_preview)}</div>` : ""}
+                    <div class="flex gap-1.5 pt-1">
+                        <button onclick="loadCoursesFromSavedToken('${escJs(t.user_id)}', '${escJs(t.label || t.user_id)}')" class="btn-p flex-1 py-1.5 text-[11px]">📂 Load Courses</button>
+                        ${t.source === "db" ? `<button onclick="deleteScannerToken('${escJs(t.user_id)}')" class="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-black text-[11px] border-0 cursor-pointer" title="Delete Token">🗑</button>` : ""}
+                    </div>
+                </div>`;
+            }).join("");
+        }
+
+        async function deleteScannerToken(uid) {
+            if (!confirm(`Saved Token (UID: ${uid}) ko delete karein?`)) return;
+            const r = await api("/api/admin/tokens", "DELETE", { user_id: uid });
+            if (r.ok) {
+                toast("🗑 Token deleted.", "info");
+                if (Array.isArray(r.data.tokens)) renderScannerTokens(r.data.tokens);
+                else loadScannerTokens();
             }
         }
 
         async function startCourseScan(courseId = "", scanTarget = "both") {
             const payload = { scan_target: scanTarget };
             if (courseId) payload.course_id = courseId;
-            if (cv.verifiedToken) payload.token = cv.verifiedToken;
-            if (cv.verifiedUid) payload.user_id = cv.verifiedUid;
+            const sinceVal = document.getElementById("scanSinceDate")?.value || "";
+            if (sinceVal) payload.since_date = sinceVal;
+            if (cv.verifiedToken) {
+                payload.token = cv.verifiedToken;
+                payload.user_id = cv.verifiedUid;
+            } else if (cv.activeSavedUid && courseId) {
+                payload.saved_uid = cv.activeSavedUid;
+            }
             const r = await api("/api/admin/scan/start", "POST", payload);
             toast(r.data.message || "Scan triggered", r.ok ? "success" : "error");
             if (r.data.scan) renderScanState(r.data.scan);
@@ -2082,46 +2127,6 @@
         async function flushCourseCache() {
             const r = await api("/api/admin/cache/flush", "POST", {});
             if (r.ok) { toast(`⚡ Cleared ${r.data.cleared || 0} cache keys!`, "success"); refreshAllCourseVault(); }
-        }
-
-        async function loadScannerTokens() {
-            try {
-                const r = await api("/api/admin/tokens");
-                const list = (r.data && r.data.tokens) || [];
-                const cntEl = document.getElementById("savedTokensCount");
-                if (cntEl) cntEl.textContent = list.length;
-
-                document.getElementById("cvTokensList").innerHTML = list.map(t => {
-                    const isBad = t.expired || !t.is_v1;
-                    const stBadge = !t.is_v1
-                        ? `<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">OLD TEACHX</span>`
-                        : (t.expired
-                            ? `<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">❌ EXPIRED</span>`
-                            : `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">🟢 ACTIVE (${esc(t.remaining_text)})</span>`);
-                    return `
-                    <div class="p-3.5 rounded-2xl bg-white border-2 ${isBad ? "border-rose-200 bg-rose-50/40" : "border-sky-200"} space-y-2 text-xs">
-                        <div class="flex justify-between items-start gap-2">
-                            <div class="min-w-0">
-                                <div class="font-black text-sm truncate">🔑 ${esc(t.label)}</div>
-                                <div class="font-mono text-[10px] opacity-70">UID: ${esc(t.user_id)} • ${esc(t.source).toUpperCase()}</div>
-                            </div>
-                            ${stBadge}
-                        </div>
-                        <div class="font-mono text-[10px] bg-slate-100 px-2 py-1 rounded truncate">${esc(t.token_preview || "")}</div>
-                        <div class="text-[10px] font-bold opacity-70">Expires: ${esc(t.expires_ist || "--")}</div>
-                        <div class="flex gap-1.5 pt-1">
-                            <button onclick="loadCoursesFromSavedToken('${esc(t.user_id)}')" class="btn-p flex-1 py-1.5 text-[11px]">📂 Load Courses</button>
-                            ${t.source === "db" ? `<button onclick="deleteScannerToken('${esc(t.user_id)}')" class="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-black text-[11px] border-0 cursor-pointer" title="Delete Token">🗑</button>` : ""}
-                        </div>
-                    </div>`;
-                }).join("") || `<div class="col-span-full p-4 rounded-xl bg-amber-50 text-xs font-bold">Abhi koi token saved nahi hai. Upar Password, OTP ya JWT Token se login karein — yahan permanently save ho jayega.</div>`;
-            } catch {}
-        }
-
-        async function deleteScannerToken(uid) {
-            if (!confirm(`Kya aap UID #${uid} ka saved token delete karna chahte hain?`)) return;
-            const r = await api("/api/admin/tokens", "DELETE", { user_id: uid });
-            if (r.ok) { toast("🗑 Token deleted.", "info"); loadScannerTokens(); }
         }
 
         function renderSummary(s) {
@@ -2203,7 +2208,7 @@
             document.getElementById("cvScanPct").textContent = `${sc.progress_percent || 0}%`;
             document.getElementById("cvScanBar").style.width = `${sc.progress_percent || 0}%`;
             document.getElementById("cvScanStatsRow").textContent =
-                `Target: ${(sc.scan_target || "both").toUpperCase()} • Batches: ${sc.courses_done || 0}/${sc.courses_total || 0} • New: ${sc.new_lectures_queued || 0} • Re-queued: ${(sc.requeued_missing || 0) + (sc.db_audit_requeued || 0)} • Skipped: ${sc.existing_skipped || 0}`;
+                `Target: ${(sc.scan_target || "both").toUpperCase()} • Batches: ${sc.courses_done || 0}/${sc.courses_total || 0} • New: ${sc.new_lectures_queued || 0} • Re-queued: ${(sc.requeued_missing || 0) + (sc.db_audit_requeued || 0)} • Skipped: ${sc.existing_skipped || 0} • Vid-Skip: ${sc.skipped_video_count || 0}`;
             const lg = document.getElementById("cvScanLogs");
             if (lg && Array.isArray(sc.logs) && sc.logs.length) {
                 lg.innerHTML = sc.logs.map(x => `<div>${esc(x)}</div>`).join("");
@@ -2211,7 +2216,7 @@
         }
 
         // =========================================================
-        // COURSES EXPLORER & SUBJECT / TOPIC VIDEO SKIP CONTROLS
+        // COURSES EXPLORER (WITH SUBJECT & CHAPTER SKIP-VIDEO TOGGLES)
         // =========================================================
         async function recheckScopeApi(payload, label = "Folder") {
             const target = document.getElementById("cvRecheckTarget")?.value || "both";
@@ -2237,7 +2242,7 @@
             const res = await api("/api/cv/courses");
             const list = (res.data && res.data.courses) || [];
             cv.coursesCache = list;
-            populateRestoreCourseDropdown();
+            populateCourseDropdowns();
 
             const grid = document.getElementById("cvMirrorGrid");
             if (!list.length) {
@@ -2246,29 +2251,35 @@
             }
 
             grid.innerHTML = list.map(c => {
-                const safeName = esc(c.course_name).replace(/'/g, "");
+                const safeName = escJs(c.course_name);
                 const yt = c.yt_stats || { completed: c.yt_ready_lectures || 0, pending: 0, failed: 0, progress_pct: 0 };
                 const tg = c.tg_stats || { completed: 0, pending: 0, failed: 0, progress_pct: 0 };
                 const modeLbl = c.upload_mode === "only_tg" ? "✈️ Only TG" : (c.upload_mode === "only_yt" ? "▶️ Only YT" : "⚡ Both");
+                const modalObj = {
+                    id: c.course_id, name: c.course_name, ch: c.tg_channel_id || "",
+                    link: c.tg_channel_link || "", um: c.upload_mode || "both",
+                    pr: c.priority || "normal", pm: c.playback_mode || "vault_first",
+                    pq: c.preferred_quality || "auto", sv: Boolean(c.skip_video),
+                    as: c.auto_scan_enabled !== false
+                };
                 return `
                     <div class="cv-item glass rounded-2xl overflow-hidden flex flex-col justify-between">
-                        <div onclick="openMirrorCourse('${esc(c.course_id)}', '${safeName}')" class="cursor-pointer">
+                        <div onclick="openMirrorCourse('${escJs(c.course_id)}', '${safeName}')" class="cursor-pointer">
                             <img src="${esc(c.exam_logo || 'https://placehold.co/600x300/0284c7/ffffff?text=Batch')}" onerror="this.src='https://placehold.co/600x300/0284c7/ffffff?text=Batch'" class="w-full h-36 object-cover">
                             <div class="p-3.5 space-y-2">
                                 <div class="flex justify-between gap-1 flex-wrap">
                                     <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black">#${esc(c.course_id)} • ${c.total_lectures || 0} Q • ${c.storage_gb || 0} GB</span>
                                     <div class="flex gap-1 flex-wrap">
                                         ${c.priority === "high" ? `<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">🔥 HIGH</span>` : ""}
-                                        <span class="px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[10px] font-black">${modeLbl}</span>
-                                        ${c.preferred_quality && c.preferred_quality !== "best" ? `<span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-900 text-[10px] font-black">${esc(c.preferred_quality)}</span>` : ""}
+                                        ${c.skip_video ? `<span class="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black">⏭️ NO VID</span>` : ""}
+                                        ${c.auto_scan_enabled === false ? `<span class="px-2 py-0.5 rounded-full bg-slate-300 text-slate-800 text-[10px] font-black">🌙 OFF</span>` : ""}
+                                        <span class="px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[10px] font-black">${modeLbl} • ${esc((c.preferred_quality || "auto").toUpperCase())}</span>
                                     </div>
                                 </div>
                                 <h4 class="font-black text-sm leading-snug">${esc(c.course_name)}</h4>
                                 <div class="text-[10px] font-mono font-bold ${c.tg_channel_id ? "text-emerald-700" : "text-amber-700"}">
-                                    ✈️ TG Group/CH: ${esc(c.tg_channel_id || "Not Set (Click ✈️ TG & Mode)")}
+                                    ✈️ TG Group/CH: ${esc(c.tg_channel_id || "Not Set (Click ✈️ Edit)")}
                                 </div>
-                                ${c.video_skipped_lectures ? `<div class="text-[10px] font-black text-amber-800">⏭️ ${c.video_skipped_lectures} Class(es) Video Skipped (PDF/Thumb Only)</div>` : ""}
-                                ${c.min_date ? `<div class="text-[10px] font-bold text-indigo-700">📅 From Date: ${esc(c.min_date)}</div>` : ""}
                                 <div class="space-y-1 text-[10px] font-black">
                                     <div class="flex justify-between text-red-700">
                                         <span>▶️ YT: ✅${yt.completed} ⏳${yt.pending} ❌${yt.failed}</span>
@@ -2286,10 +2297,10 @@
                             </div>
                         </div>
                         <div class="px-3.5 pb-3.5 flex items-center gap-1.5 flex-wrap">
-                            <button onclick='openCourseSettingsModal(${JSON.stringify({id:c.course_id,name:c.course_name,ch:c.tg_channel_id||"",link:c.tg_channel_link||"",um:c.upload_mode||"both",pr:c.priority||"normal",pm:c.playback_mode||"vault_first",pq:c.preferred_quality||"best",md:c.min_date||""})})' class="flex-1 py-2 rounded-xl bg-sky-600 text-white text-[11px] font-black border-0 cursor-pointer">✈️ TG &amp; Mode</button>
-                            <button onclick="recheckScopeApi({course_id:'${esc(c.course_id)}'}, '${safeName}')" class="px-2.5 py-2 rounded-xl bg-teal-600 text-white text-[11px] font-black border-0 cursor-pointer" title="Recheck Course">🔄</button>
-                            <button onclick="deleteVaultCourse('${esc(c.course_id)}', '${safeName}')" class="px-2.5 py-2 rounded-xl bg-rose-600 text-white text-[11px] font-black border-0 cursor-pointer" title="Delete Course">🗑</button>
-                            <button onclick="openMirrorCourse('${esc(c.course_id)}', '${safeName}')" class="btn-p px-3 py-2 text-xs">Open →</button>
+                            <button onclick='openCourseSettingsModal(${JSON.stringify(modalObj)})' class="flex-1 py-2 rounded-xl bg-sky-600 text-white text-[11px] font-black border-0 cursor-pointer">✈️ TG &amp; Mode</button>
+                            <button onclick="recheckScopeApi({course_id:'${escJs(c.course_id)}'}, '${safeName}')" class="px-2.5 py-2 rounded-xl bg-teal-600 text-white text-[11px] font-black border-0 cursor-pointer" title="Recheck Course">🔄</button>
+                            <button onclick="deleteVaultCourse('${escJs(c.course_id)}', '${safeName}')" class="px-2.5 py-2 rounded-xl bg-rose-600 text-white text-[11px] font-black border-0 cursor-pointer" title="Delete Course">🗑</button>
+                            <button onclick="openMirrorCourse('${escJs(c.course_id)}', '${safeName}')" class="btn-p px-3 py-2 text-xs">Open →</button>
                         </div>
                     </div>`;
             }).join("");
@@ -2303,8 +2314,9 @@
             document.getElementById("csUploadMode").value = c.um || "both";
             document.getElementById("csPriority").value = c.pr || "normal";
             document.getElementById("csPlaybackMode").value = c.pm || "vault_first";
-            document.getElementById("csPrefQuality").value = c.pq || "best";
-            document.getElementById("csMinDate").value = c.md || "";
+            document.getElementById("csQuality").value = c.pq || "auto";
+            document.getElementById("csSkipVideo").checked = Boolean(c.sv);
+            document.getElementById("csAutoScan").checked = c.as !== false;
             document.getElementById("courseSettingsModal").classList.remove("hidden");
         }
         function closeCourseSettingsModal() { document.getElementById("courseSettingsModal").classList.add("hidden"); }
@@ -2317,8 +2329,9 @@
                 upload_mode: document.getElementById("csUploadMode").value,
                 priority: document.getElementById("csPriority").value,
                 playback_mode: document.getElementById("csPlaybackMode").value,
-                preferred_quality: document.getElementById("csPrefQuality").value,
-                min_date: document.getElementById("csMinDate").value.trim()
+                preferred_quality: document.getElementById("csQuality").value,
+                skip_video: document.getElementById("csSkipVideo").checked,
+                auto_scan_enabled: document.getElementById("csAutoScan").checked
             });
             if (r.ok) { closeCourseSettingsModal(); toast("✅ Course Settings Saved!", "success"); loadMirrorCourses(); }
             else toast("Save failed", "error");
@@ -2330,41 +2343,39 @@
             if (r.ok) { toast(`🗑 Removed Batch #${courseId}!`, "info"); refreshAllCourseVault(); }
         }
 
-        async function toggleSubjectSkipVideo(cid, sid, nextSkipVal) {
+        async function toggleSubjectSkipVideo(cid, sid, nextSkipVal, sname) {
             const r = await api("/api/admin/subject/settings", "POST", {
                 course_id: cid,
                 subject_id: sid,
-                skip_video: Boolean(nextSkipVal)
+                skip_video: nextSkipVal
             });
             if (r.ok) {
                 toast(
                     nextSkipVal
-                        ? "⏭️ Video Skip ON! Ab is subject me sirf Structure + Thumbnail + PDFs save hongi."
-                        : "🎬 Video Skip OFF! Ab is subject ki videos bhi backup hongi.",
+                        ? `⏭️ '${sname}': Video SKIP ON (Only Structure + Thumb + PDF will save!)`
+                        : `🎬 '${sname}': Video Backup ENABLED!`,
                     "success"
                 );
                 openMirrorCourse(cv.courseId, cv.courseName);
-                pollStatusOnly();
-            } else toast("Update failed", "error");
+            }
         }
 
-        async function toggleTopicSkipVideo(cid, sid, tid, nextSkipVal) {
+        async function toggleTopicSkipVideo(cid, sid, tid, nextSkipVal, tname) {
             const r = await api("/api/admin/topic/settings", "POST", {
                 course_id: cid,
                 subject_id: sid,
                 topic_id: tid,
-                skip_video: Boolean(nextSkipVal)
+                skip_video: nextSkipVal
             });
             if (r.ok) {
                 toast(
                     nextSkipVal
-                        ? "⏭️ Chapter Video Skip ON (PDF + Thumbnail Only)!"
-                        : "🎬 Chapter Video Skip OFF!",
+                        ? `⏭️ Chapter '${tname}': Video SKIP ON (Structure + Thumb + PDF Only)`
+                        : `🎬 Chapter '${tname}': Video Backup ENABLED!`,
                     "success"
                 );
                 openMirrorSubject(cv.subjectId, cv.subjectName);
-                pollStatusOnly();
-            } else toast("Update failed", "error");
+            }
         }
 
         async function openMirrorCourse(cid, cname) {
@@ -2372,20 +2383,25 @@
             document.getElementById("cvMirrorBackBtn").classList.remove("hidden");
             document.getElementById("cvFolderRecheckBtn").classList.remove("hidden");
             document.getElementById("cvMirrorCrumb").textContent = `Batch #${cid}`;
-            document.getElementById("cvMirrorHeading").textContent = `📚 ${cname} (Click ⏭️ to Skip Video & Save PDF/Thumb Only)`;
+            document.getElementById("cvMirrorHeading").textContent = `📚 ${cname}`;
             const res = await api(`/api/cv/subjects/${encodeURIComponent(cid)}`);
             const list = (res.data && res.data.subjects) || [];
             document.getElementById("cvMirrorGrid").innerHTML = list.map(s => {
-                const sn = esc(s.subject_name).replace(/'/g, "");
-                const isSkipped = Boolean(s.skip_video);
+                const sn = escJs(s.subject_name);
+                const skip = Boolean(s.skip_video);
+                const subObj = {
+                    cid: cid, sid: s.subject_id, name: s.subject_name,
+                    ch: s.tg_channel_id || "", tid: s.tg_topic_id || "",
+                    idx: s.tg_topic_index_msg_id || "", sv: skip
+                };
                 return `
-                <div class="cv-item glass p-4 rounded-2xl flex flex-col justify-between gap-2.5 ${isSkipped ? "border-amber-400 bg-amber-50/40" : ""}">
-                    <div onclick="openMirrorSubject('${esc(s.subject_id)}', '${sn}')" class="flex items-center gap-3 min-w-0 cursor-pointer">
+                <div class="cv-item glass p-4 rounded-2xl flex flex-col justify-between gap-3 ${skip ? "border-amber-400" : ""}">
+                    <div onclick="openMirrorSubject('${escJs(s.subject_id)}', '${sn}')" class="flex items-center gap-3 min-w-0 cursor-pointer">
                         <img src="${esc(s.subject_logo || 'https://placehold.co/64x64/0284c7/ffffff?text=SUB')}" onerror="this.src='https://placehold.co/64x64/0284c7/ffffff?text=SUB'" class="w-14 h-14 rounded-xl object-cover shrink-0">
                         <div class="min-w-0 flex-1">
-                            <div class="flex items-center gap-1.5 flex-wrap">
+                            <div class="flex items-center gap-1 flex-wrap">
                                 <span class="px-2 py-0.5 rounded bg-sky-100 text-sky-900 text-[10px] font-black">SUB #${esc(s.subject_id)}</span>
-                                ${isSkipped ? `<span class="px-2 py-0.5 rounded bg-amber-500 text-white text-[10px] font-black">⏭️ VID SKIPPED</span>` : ""}
+                                ${skip ? `<span class="px-2 py-0.5 rounded bg-amber-500 text-white text-[10px] font-black">⏭️ PDF/Thumb Only</span>` : ""}
                             </div>
                             <h4 class="font-black text-sm mt-1 truncate">${esc(s.subject_name)}</h4>
                             <div class="text-[10px] font-bold opacity-70 truncate">
@@ -2393,12 +2409,12 @@
                             </div>
                         </div>
                     </div>
-                    <div class="flex items-center gap-1.5 pt-2 border-t border-sky-200/60">
-                        <button onclick="toggleSubjectSkipVideo('${esc(cid)}', '${esc(s.subject_id)}', ${!isSkipped})" class="flex-1 py-1.5 rounded-xl ${isSkipped ? "bg-amber-600 text-white" : "bg-slate-200 text-slate-800"} text-[11px] font-black border-0 cursor-pointer">
-                            ${isSkipped ? "⏭️ Video Skipped (PDF/Thumb)" : "🎬 Video ON (Click to Skip)"}
+                    <div class="flex gap-1.5 pt-2 border-t border-sky-200/60">
+                        <button onclick="toggleSubjectSkipVideo('${escJs(cid)}', '${escJs(s.subject_id)}', ${!skip}, '${sn}')" class="flex-1 py-1.5 rounded-xl ${skip ? "bg-amber-500 text-white" : "bg-amber-100 text-amber-900"} text-[11px] font-black border-0 cursor-pointer">
+                            ${skip ? "⏭️ Video Skipped (Click Enable)" : "🎬 Skip Video"}
                         </button>
-                        <button onclick='openSubjectSettingsModal(${JSON.stringify({cid:cid,sid:s.subject_id,name:s.subject_name,ch:s.tg_channel_id||"",tid:s.tg_topic_id||"",idx:s.tg_topic_index_msg_id||"",sv:isSkipped})})' class="px-2.5 py-1.5 rounded-xl bg-sky-600 text-white text-[11px] font-black border-0 cursor-pointer" title="Subject TG / Topic">✈️</button>
-                        <button onclick="recheckScopeApi({course_id:'${esc(cid)}', subject_id:'${esc(s.subject_id)}'}, '${sn}')" class="px-2.5 py-1.5 rounded-xl bg-teal-600 text-white text-[11px] font-black border-0 cursor-pointer" title="Recheck Subject">🔄</button>
+                        <button onclick='openSubjectSettingsModal(${JSON.stringify(subObj)})' class="px-2.5 py-1.5 rounded-xl bg-sky-600 text-white text-[11px] font-black border-0 cursor-pointer" title="Subject TG / Topic">✈️</button>
+                        <button onclick="recheckScopeApi({course_id:'${escJs(cid)}', subject_id:'${escJs(s.subject_id)}'}, '${sn}')" class="px-2.5 py-1.5 rounded-xl bg-teal-600 text-white text-[11px] font-black border-0 cursor-pointer" title="Recheck Subject">🔄</button>
                     </div>
                 </div>`;
             }).join("") || `<div class="col-span-full py-8 text-center text-xs font-bold opacity-65">No subjects saved yet.</div>`;
@@ -2436,26 +2452,26 @@
             const res = await api(`/api/cv/topics/${encodeURIComponent(cv.courseId)}/${encodeURIComponent(sid)}`);
             const list = (res.data && res.data.topics) || [];
             document.getElementById("cvMirrorGrid").innerHTML = list.map(t => {
-                const tn = esc(t.topic_name).replace(/'/g, "");
-                const isSkipped = Boolean(t.skip_video);
+                const tn = escJs(t.topic_name);
+                const skip = Boolean(t.skip_video);
                 return `
-                <div class="cv-item glass p-4 rounded-2xl flex flex-col justify-between gap-2.5 ${isSkipped ? "border-amber-400 bg-amber-50/40" : ""}">
-                    <div onclick="openMirrorTopic('${esc(t.topic_id)}', '${tn}')" class="min-w-0 cursor-pointer">
+                <div class="cv-item glass p-4 rounded-2xl flex flex-col justify-between gap-2.5 ${skip ? "border-amber-400" : ""}">
+                    <div onclick="openMirrorTopic('${escJs(t.topic_id)}', '${tn}')" class="min-w-0 cursor-pointer">
                         <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="text-[10px] font-black text-blue-600">CHAPTER #${esc(t.topic_id)}</span>
-                            ${isSkipped ? `<span class="px-2 py-0.5 rounded bg-amber-500 text-white text-[10px] font-black">⏭️ VID SKIPPED</span>` : ""}
+                            ${skip ? `<span class="px-2 py-0.5 rounded bg-amber-500 text-white text-[10px] font-black">⏭️ PDF/Thumb Only</span>` : ""}
                         </div>
                         <h4 class="font-black text-sm truncate mt-0.5">📁 ${esc(t.topic_name)}</h4>
                     </div>
-                    <div class="flex items-center gap-1.5 pt-2 border-t border-sky-200/60">
-                        <button onclick="toggleTopicSkipVideo('${esc(cv.courseId)}', '${esc(sid)}', '${esc(t.topic_id)}', ${!isSkipped})" class="flex-1 py-1.5 rounded-xl ${isSkipped ? "bg-amber-600 text-white" : "bg-slate-200 text-slate-800"} text-[10px] font-black border-0 cursor-pointer">
-                            ${isSkipped ? "⏭️ Vid Skipped" : "🎬 Skip Vid"}
+                    <div class="flex gap-1.5 pt-2 border-t border-sky-200/60">
+                        <button onclick="toggleTopicSkipVideo('${escJs(cv.courseId)}', '${escJs(sid)}', '${escJs(t.topic_id)}', ${!skip}, '${tn}')" class="flex-1 py-1.5 rounded-xl ${skip ? "bg-amber-500 text-white" : "bg-amber-100 text-amber-900"} text-[11px] font-black border-0 cursor-pointer">
+                            ${skip ? "⏭️ Vid Skipped" : "🎬 Skip Vid"}
                         </button>
-                        <button onclick="recheckScopeApi({course_id:'${esc(cv.courseId)}', subject_id:'${esc(sid)}', topic_id:'${esc(t.topic_id)}'}, '${tn}')" class="px-2.5 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-black border-0 cursor-pointer shrink-0">🔄</button>
-                        <button onclick="openMirrorTopic('${esc(t.topic_id)}', '${tn}')" class="btn-p px-3 py-1.5 text-xs shrink-0">Classes →</button>
+                        <button onclick="recheckScopeApi({course_id:'${escJs(cv.courseId)}', subject_id:'${escJs(sid)}', topic_id:'${escJs(t.topic_id)}'}, '${tn}')" class="px-2.5 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-black border-0 cursor-pointer shrink-0">🔄</button>
+                        <button onclick="openMirrorTopic('${escJs(t.topic_id)}', '${tn}')" class="btn-p px-3 py-1.5 text-xs shrink-0">Classes →</button>
                     </div>
                 </div>`;
-            }).join("") || `<div class="col-span-full py-8 text-center text-xs font-bold opacity-65">No chapters saved yet.</div>`;
+            }).join("") || `<div class="col-span-full py-8 text-center text-xs font-bold opacity-65">No chapters/topics saved yet.</div>`;
         }
 
         async function openMirrorTopic(tid, tname) {
@@ -2473,14 +2489,16 @@
                         <div class="space-y-1.5">
                             ${l.thumbnail ? `<img src="${esc(l.thumbnail)}" class="w-full h-32 object-cover rounded-xl">` : ""}
                             <div class="flex justify-between items-center gap-1 flex-wrap">
-                                <span class="px-2 py-0.5 rounded-full ${stCls} text-[10px] font-black uppercase">${esc(l.status)}</span>
+                                <div class="flex gap-1 items-center">
+                                    <span class="px-2 py-0.5 rounded-full ${stCls} text-[10px] font-black uppercase">${esc(l.status)}</span>
+                                    ${l.skip_video ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black">⏭️ Vid Skip</span>` : ""}
+                                </div>
                                 <span class="text-[10px] font-black text-indigo-700">#${esc(l.seq_code || "000")} • ID ${esc(l.lecture_id)} ${sizeMb ? `• ${sizeMb}` : ""}</span>
                             </div>
                             <h4 class="font-black text-sm leading-snug">${esc(l.title)}</h4>
                             <div class="flex gap-1.5 flex-wrap text-[10px] font-black">
-                                ${l.skip_video ? `<span class="px-2 py-0.5 rounded bg-amber-100 text-amber-900">⏭️ Video Skipped</span>` : ""}
-                                <span class="px-2 py-0.5 rounded ${l.yt_video_id ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-500"}">▶️ ${l.yt_video_id ? "YT: " + esc(l.yt_video_id) : "No YT"}</span>
-                                <span class="px-2 py-0.5 rounded ${l.tg_video_msg_id ? "bg-sky-100 text-sky-800" : "bg-slate-100 text-slate-500"}">✈️ ${l.tg_video_msg_id ? "TG #" + esc(l.tg_video_msg_id) : "No TG"}</span>
+                                <span class="px-2 py-0.5 rounded ${l.yt_video_id ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-500"}">▶️ ${l.yt_video_id ? "YT: " + esc(l.yt_video_id) : (l.skip_video ? "YT Skipped" : "No YT")}</span>
+                                <span class="px-2 py-0.5 rounded ${l.tg_video_msg_id ? "bg-sky-100 text-sky-800" : "bg-slate-100 text-slate-500"}">✈️ ${l.tg_video_msg_id ? "TG #" + esc(l.tg_video_msg_id) : (l.skip_video ? "TG Skipped" : "No TG")}</span>
                                 <span class="px-2 py-0.5 rounded ${l.drive_pdf1_id ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"}">📄 ${l.drive_pdf1_id ? "PDF1" : "No P1"}</span>
                                 <span class="px-2 py-0.5 rounded ${l.drive_pdf2_id ? "bg-teal-100 text-teal-800" : "bg-slate-100 text-slate-500"}">📄 ${l.drive_pdf2_id ? "PDF2" : "No P2"}</span>
                             </div>
@@ -2491,10 +2509,10 @@
                         </div>
                         <div class="flex gap-2 pt-2 border-t border-sky-200/50">
                             <button onclick='openOverrideModal(${JSON.stringify({id:l.lecture_id,title:l.title,yt:l.yt_video_id||"",p1:l.drive_pdf1_id||"",p2:l.drive_pdf2_id||"",th:l.drive_thumb_id||"",tgv:l.tg_video_msg_id||"",tgp1:l.tg_pdf1_msg_id||"",tgp2:l.tg_pdf2_msg_id||""})})' class="btn-p flex-1 py-1.5 text-xs">✏️ Edit</button>
-                            <button onclick="recheckScopeApi({lecture_id:'${esc(l.lecture_id)}', force_all:true}, 'Class #${esc(l.lecture_id)}')" class="px-3 py-1.5 rounded-xl bg-teal-600 text-white font-black text-xs border-0 cursor-pointer">🔄 Recheck</button>
+                            <button onclick="recheckScopeApi({lecture_id:'${escJs(l.lecture_id)}', force_all:true}, 'Class #${escJs(l.lecture_id)}')" class="px-3 py-1.5 rounded-xl bg-teal-600 text-white font-black text-xs border-0 cursor-pointer">🔄 Recheck</button>
                         </div>
                     </div>`;
-            }).join("") || `<div class="col-span-full py-8 text-center text-xs font-bold opacity-65">No lectures in this topic yet.</div>`;
+            }).join("") || `<div class="col-span-full py-8 text-center text-xs font-bold opacity-65">No lectures in this chapter yet.</div>`;
         }
 
         function cvMirrorBack() {
